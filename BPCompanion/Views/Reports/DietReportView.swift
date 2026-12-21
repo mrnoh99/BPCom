@@ -1,0 +1,403 @@
+import SwiftUI
+import SwiftData
+import Charts
+
+/// Reports › Diet: what the diet diary says about the period — meals and calories per day,
+/// hunger, mood and exercise, when and what you eat, and how weight moved meanwhile.
+/// Swipeable pages like the other reports: Diet Summary, Calories, Habits, Analysis.
+struct DietReportView: View {
+    @Query(sort: \MealEntry.date) private var allMeals: [MealEntry]
+    @Query private var allDays: [DietDay]
+    @ObservedObject private var body_ = BodyStore.shared
+    @Binding var period: ReportPeriod
+    @Binding var page: Int
+
+    static let titles = ["Diet Summary", "Calories", "Habits", "Analysis"]
+
+    private var cal: Calendar { .current }
+
+    // MARK: Data for the period
+
+    private var meals: [MealEntry] { allMeals.filter { period.contains($0.date) } }
+    private var dayRecords: [DietDay] { allDays.filter { period.contains($0.day) } }
+
+    private struct DayTotal: Identifiable {
+        let date: Date
+        let kcal: Int
+        let hasKcal: Bool
+        let meals: Int
+        let hunger: Double
+        var id: Date { date }
+    }
+
+    private var dayTotals: [DayTotal] {
+        let groups = Dictionary(grouping: meals) { cal.startOfDay(for: $0.date) }
+        return groups.keys.sorted().map { d in
+            let list = groups[d]!
+            return DayTotal(date: d,
+                            kcal: list.reduce(0) { $0 + ($1.kcal ?? 0) },
+                            hasKcal: list.contains { $0.kcal != nil },
+                            meals: list.count,
+                            hunger: Double(list.reduce(0) { $0 + $1.hunger }) / Double(list.count))
+        }
+    }
+
+    private var kcalDays: [DayTotal] { dayTotals.filter(\.hasKcal) }
+    private var avgKcal: Double? {
+        kcalDays.isEmpty ? nil : Double(kcalDays.reduce(0) { $0 + $1.kcal }) / Double(kcalDays.count)
+    }
+
+    var body: some View {
+        Group {
+            if meals.isEmpty && dayRecords.allSatisfy(\.isEmpty) {
+                VStack(spacing: 8) {
+                    Image(systemName: "fork.knife").font(.largeTitle).foregroundStyle(Theme.orange)
+                    Text("No diet records in this period.")
+                    Text("Add meals in the Diet tab.").font(.footnote).foregroundStyle(Theme.secondaryText)
+                }
+                .foregroundStyle(Theme.primaryText)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                TabView(selection: $page) {
+                    pageScroll { summary }.tag(0)
+                    pageScroll { calories }.tag(1)
+                    pageScroll { habits }.tag(2)
+                    pageScroll { analysis }.tag(3)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .always))
+                .indexViewStyle(.page(backgroundDisplayMode: .never))
+            }
+        }
+    }
+
+    private func pageScroll<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        ScrollView {
+            VStack(spacing: 0) { content() }
+                .readableWidth()
+                .padding(.bottom, 36)
+        }
+    }
+
+    // MARK: Summary
+
+    private var summary: some View {
+        let days = dayTotals
+        let avgMeals = days.isEmpty ? 0 : Double(meals.count) / Double(days.count)
+        let avgHunger = meals.isEmpty ? nil : Double(meals.reduce(0) { $0 + $1.hunger }) / Double(meals.count)
+        let exercise = dayRecords.filter { ($0.exerciseMinutes ?? 0) > 0 }
+        let minutes = exercise.reduce(0) { $0 + ($1.exerciseMinutes ?? 0) }
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("OVERVIEW")
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                tile("Days logged", "\(days.count)", "of \(period.dayCount)", Theme.orangeLight)
+                tile("Meals", "\(meals.count)", String(format: "%.1f / day", avgMeals), Theme.orangeLight)
+                tile("Avg calories", avgKcal.map { "\(Int($0.rounded()))" } ?? "–", "kcal / day", Theme.weightLine)
+                tile("Avg hunger", avgHunger.map { String(format: "%.1f", $0) } ?? "–", "of 5",
+                     avgHunger.map { Hunger.color(Int($0.rounded())) } ?? Theme.secondaryText)
+                tile("Exercise", "\(exercise.count)", "days · \(minutes) min", Theme.normal)
+                tile("Notes", "\(dayRecords.filter { !$0.notes.isEmpty }.count)", "days with symptoms", Theme.elevated)
+            }
+            .padding(.horizontal, 12)
+
+            SectionTitle("MOOD")
+            moodChart.padding(.horizontal, 12)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func tile(_ title: String, _ value: String, _ unit: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(Theme.secondaryText)
+            Text(value).font(.title2.weight(.semibold)).foregroundStyle(color).monospacedDigit()
+            Text(unit).font(.caption).foregroundStyle(Theme.secondaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.cell, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private var moodChart: some View {
+        let counts = Mood.allCases.map { m in (m, dayRecords.filter { $0.mood == m.rawValue }.count) }
+        if counts.allSatisfy({ $0.1 == 0 }) {
+            Text("No mood recorded in this period.").foregroundStyle(Theme.secondaryText).padding(.vertical, 12)
+        } else {
+            Chart {
+                ForEach(counts, id: \.0) { m, n in
+                    BarMark(x: .value("Days", n), y: .value("Mood", m.title))
+                        .foregroundStyle(m.color)
+                        .annotation(position: .trailing) {
+                            Text("\(n)").font(.caption).foregroundStyle(Color.white.opacity(0.85))
+                        }
+                }
+            }
+            .chartYScale(domain: Mood.allCases.map(\.title))
+            .chartXAxis(.hidden)
+            .chartYAxis { AxisMarks { _ in AxisValueLabel().foregroundStyle(Color.white.opacity(0.85)) } }
+            .frame(height: 150)
+        }
+    }
+
+    // MARK: Calories
+
+    private var calories: some View {
+        VStack(spacing: 8) {
+            SectionTitle("DAILY CALORIES")
+            let days = kcalDays
+            if days.isEmpty {
+                Text("No calories in this period.\nAdd them to your meals (AI fills them in from a photo).")
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(height: 220)
+            } else {
+                let avg = avgKcal ?? 0
+                Chart {
+                    ForEach(days) { d in
+                        BarMark(x: .value("Date", d.date, unit: .day), y: .value("kcal", d.kcal))
+                            .foregroundStyle(Theme.weightLine)
+                    }
+                    RuleMark(y: .value("Average", avg))
+                        .foregroundStyle(Theme.orangeLight)
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
+                        .annotation(position: .top, alignment: .leading) {
+                            Text("avg \(Int(avg.rounded())) kcal").font(.caption2).foregroundStyle(Theme.orangeLight)
+                        }
+                }
+                .chartXScale(domain: period.from...period.end)
+                .chartXAxis { dateAxis }
+                .chartYAxis { valueAxis }
+                .frame(height: 240)
+                .padding(.horizontal, 10)
+
+                let hi = days.max { $0.kcal < $1.kcal }!
+                let lo = days.min { $0.kcal < $1.kcal }!
+                VStack(spacing: 1) {
+                    statRow("Average", "\(Int(avg.rounded())) kcal")
+                    statRow("Highest · \(Fmt.date(hi.date))", "\(hi.kcal) kcal")
+                    statRow("Lowest · \(Fmt.date(lo.date))", "\(lo.kcal) kcal")
+                    statRow("Total", "\(days.reduce(0) { $0 + $1.kcal }) kcal")
+                }
+                .background(Theme.gridLine)
+                .padding(.top, 8)
+                let missing = dayTotals.count - days.count
+                if missing > 0 {
+                    Text("\(missing) logged day(s) have no calories and are left out.")
+                        .font(.caption).foregroundStyle(Theme.secondaryText).padding(8)
+                }
+            }
+        }
+    }
+
+    private func statRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Theme.label)
+            Spacer()
+            Text(value).foregroundStyle(Theme.primaryText).monospacedDigit()
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Theme.cell)
+    }
+
+    // MARK: Habits
+
+    private var habits: some View {
+        VStack(spacing: 8) {
+            SectionTitle("HUNGER (DAILY AVERAGE)")
+            let days = dayTotals
+            if days.isEmpty {
+                Text("No meals in this period.").foregroundStyle(Theme.secondaryText).frame(height: 160)
+            } else {
+                Chart {
+                    ForEach(days) { d in
+                        LineMark(x: .value("Date", d.date), y: .value("Hunger", d.hunger))
+                            .foregroundStyle(Theme.elevated)
+                        PointMark(x: .value("Date", d.date), y: .value("Hunger", d.hunger))
+                            .foregroundStyle(Hunger.color(Int(d.hunger.rounded())))
+                            .symbolSize(days.count > 60 ? 10 : 30)
+                    }
+                }
+                .chartXScale(domain: period.from...period.end)
+                .chartYScale(domain: 1...5)
+                .chartXAxis { dateAxis }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: [1, 2, 3, 4, 5]) { _ in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [4, 4])).foregroundStyle(Color.white.opacity(0.3))
+                        AxisValueLabel().foregroundStyle(Color.white.opacity(0.85))
+                    }
+                }
+                .frame(height: 200)
+                .padding(.horizontal, 10)
+            }
+
+            SectionTitle("EXERCISE (MINUTES)")
+            let ex = dayRecords.filter { ($0.exerciseMinutes ?? 0) > 0 }
+            if ex.isEmpty {
+                Text("No exercise recorded in this period.").foregroundStyle(Theme.secondaryText).frame(height: 120)
+            } else {
+                Chart {
+                    ForEach(ex, id: \.id) { r in
+                        BarMark(x: .value("Date", r.day, unit: .day), y: .value("Minutes", r.exerciseMinutes ?? 0))
+                            .foregroundStyle(Theme.normal)
+                    }
+                }
+                .chartXScale(domain: period.from...period.end)
+                .chartXAxis { dateAxis }
+                .chartYAxis { valueAxis }
+                .frame(height: 180)
+                .padding(.horizontal, 10)
+            }
+        }
+    }
+
+    // MARK: Analysis
+
+    private enum Slot: String, CaseIterable {
+        case breakfast = "Breakfast", lunch = "Lunch", dinner = "Dinner", late = "Late night"
+        var range: String {
+            switch self {
+            case .breakfast: return "before 10:00"
+            case .lunch: return "10:00–15:00"
+            case .dinner: return "15:00–21:00"
+            case .late: return "21:00 or later"
+            }
+        }
+        static func of(_ date: Date) -> Slot {
+            switch Calendar.current.component(.hour, from: date) {
+            case ..<10: return .breakfast
+            case 10..<15: return .lunch
+            case 15..<21: return .dinner
+            default: return .late
+            }
+        }
+    }
+
+    private var analysis: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("WHEN YOU EAT")
+            let slotCounts = Slot.allCases.map { s in (s, meals.filter { Slot.of($0.date) == s }) }
+            Chart {
+                ForEach(slotCounts, id: \.0) { s, list in
+                    BarMark(x: .value("Meals", list.count), y: .value("Time", s.rawValue))
+                        .foregroundStyle(s == .late ? Theme.elevated : Theme.orangeLight)
+                        .annotation(position: .trailing) {
+                            let k = list.reduce(0) { $0 + ($1.kcal ?? 0) }
+                            Text(k > 0 ? "\(list.count) · \(k) kcal" : "\(list.count)")
+                                .font(.caption2).foregroundStyle(Color.white.opacity(0.85))
+                        }
+                }
+            }
+            .chartYScale(domain: Slot.allCases.map(\.rawValue))
+            .chartXAxis(.hidden)
+            .chartYAxis { AxisMarks { _ in AxisValueLabel().foregroundStyle(Color.white.opacity(0.85)) } }
+            .frame(height: 170)
+            .padding(.horizontal, 12)
+
+            SectionTitle("WHAT THE DIARY SHOWS")
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(insights.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: line.symbol).foregroundStyle(line.color).frame(width: 22)
+                        Text(line.text).foregroundStyle(Theme.primaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.subheadline)
+                }
+                Text("Observations from your own records, not medical advice.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private struct Insight { let symbol: String; let color: Color; let text: String }
+
+    private var insights: [Insight] {
+        var out: [Insight] = []
+        let days = dayTotals
+        guard !days.isEmpty else { return out }
+
+        // Calories and weight
+        if let avg = avgKcal {
+            out.append(Insight(symbol: "flame", color: Theme.weightLine,
+                               text: "You averaged \(Int(avg.rounded())) kcal a day over \(kcalDays.count) day(s) with calories recorded."))
+        }
+        let weights = (body_.samples[.weight] ?? []).filter { period.contains($0.date) }.sorted { $0.date < $1.date }
+        if let first = weights.first, let last = weights.last, weights.count >= 2 {
+            let change = last.value - first.value
+            let unit = BodyStore.Metric.weight.unit
+            let sign = change > 0 ? "+" : ""
+            let tail = avgKcal.map { " while eating about \(Int($0.rounded())) kcal a day" } ?? ""
+            out.append(Insight(symbol: "scalemass", color: Theme.weightLine,
+                               text: "Weight changed \(sign)\(BodyStore.Metric.weight.format(change)) \(unit) (\(BodyStore.Metric.weight.format(first.value)) → \(BodyStore.Metric.weight.format(last.value)))\(tail)."))
+        }
+
+        // Late-night eating and skipped breakfast
+        let late = meals.filter { Slot.of($0.date) == .late }.count
+        if late > 0 {
+            out.append(Insight(symbol: "moon.stars", color: Theme.elevated,
+                               text: "\(late) of \(meals.count) meals (\(late * 100 / meals.count)%) were at 21:00 or later."))
+        }
+        let noBreakfast = days.filter { d in
+            !meals.contains { cal.isDate($0.date, inSameDayAs: d.date) && Slot.of($0.date) == .breakfast }
+        }.count
+        if noBreakfast > 0 {
+            out.append(Insight(symbol: "sunrise", color: Theme.orangeLight,
+                               text: "No breakfast (before 10:00) was recorded on \(noBreakfast) of \(days.count) logged day(s)."))
+        }
+
+        // Hunger
+        let hungry = meals.filter { $0.hunger >= 4 }.count
+        let full = meals.filter { $0.hunger <= 2 }.count
+        out.append(Insight(symbol: "face.dashed", color: Theme.high,
+                           text: "You were very hungry (4–5) at \(hungry) meal(s) and not hungry (1–2) at \(full) of \(meals.count). Eating when not hungry is worth a look."))
+
+        // Exercise vs calories
+        let exerciseDays = Set(dayRecords.filter { ($0.exerciseMinutes ?? 0) > 0 }.map { cal.startOfDay(for: $0.day) })
+        let withEx = kcalDays.filter { exerciseDays.contains($0.date) }
+        let without = kcalDays.filter { !exerciseDays.contains($0.date) }
+        if !withEx.isEmpty, !without.isEmpty {
+            let a = withEx.reduce(0) { $0 + $1.kcal } / withEx.count
+            let b = without.reduce(0) { $0 + $1.kcal } / without.count
+            out.append(Insight(symbol: "figure.run", color: Theme.normal,
+                               text: "Exercise days: about \(a) kcal. Other days: about \(b) kcal."))
+        }
+
+        // Most logged foods and places
+        let foods = meals.flatMap { $0.food.components(separatedBy: CharacterSet(charactersIn: ",·")) }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let topFoods = top(foods, 5)
+        if !topFoods.isEmpty {
+            out.append(Insight(symbol: "fork.knife", color: Theme.orangeLight,
+                               text: "Most logged: " + topFoods.map { "\($0.0) ×\($0.1)" }.joined(separator: ", ") + "."))
+        }
+        let topPlaces = top(meals.map { $0.place.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }, 3)
+        if !topPlaces.isEmpty {
+            out.append(Insight(symbol: "mappin.and.ellipse", color: Theme.low,
+                               text: "Where you eat: " + topPlaces.map { "\($0.0) ×\($0.1)" }.joined(separator: ", ") + "."))
+        }
+        return out
+    }
+
+    private func top(_ items: [String], _ n: Int) -> [(String, Int)] {
+        let counts = Dictionary(grouping: items, by: { $0 }).mapValues(\.count)
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .prefix(n).map { ($0.key, $0.value) }
+    }
+
+    // MARK: Chart axes
+
+    private var dateAxis: some AxisContent {
+        AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [4, 4])).foregroundStyle(Color.white.opacity(0.3))
+            AxisValueLabel(format: .dateTime.month(.defaultDigits).day()).foregroundStyle(Color.white.opacity(0.85))
+        }
+    }
+
+    private var valueAxis: some AxisContent {
+        AxisMarks(position: .leading) { _ in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [4, 4])).foregroundStyle(Color.white.opacity(0.3))
+            AxisValueLabel().foregroundStyle(Color.white.opacity(0.85))
+        }
+    }
+}

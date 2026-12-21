@@ -8,9 +8,10 @@ struct ReportsView: View {
     @Query(sort: \Reading.date) private var allReadings: [Reading]
     @ObservedObject private var bodyStore = BodyStore.shared
 
-    private enum Kind: String, CaseIterable { case bp = "Blood Pressure", weight = "Weight" }
+    private enum Kind: String, CaseIterable { case bp = "Blood Pressure", weight = "Weight", diet = "Diet" }
     @State private var kind: Kind = .bp
     @State private var weightPage = 0
+    @State private var dietPage = 0
     @State private var source: String?        // weight: nil = all apps
 
     @State private var period = ReportPeriod.lastTwoWeeks
@@ -50,6 +51,8 @@ struct ReportsView: View {
                     .indexViewStyle(.page(backgroundDisplayMode: .never))
                 case .weight:
                     WeightReportView(period: $period, source: $source, page: $weightPage)
+                case .diet:
+                    DietReportView(period: $period, page: $dietPage)
                 }
 
                 Theme.separator.frame(height: 4)
@@ -57,7 +60,7 @@ struct ReportsView: View {
                                showsFilter: kind == .bp)
             }
             .background(Theme.background)
-            .navigationTitle(kind == .bp ? titles[page] : WeightReportView.titles[weightPage])
+            .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -66,7 +69,7 @@ struct ReportsView: View {
                             Image(systemName: "camera").font(.title3)
                         }
                         .accessibilityLabel("Share snapshot")
-                    } else if bodyStore.sources.count > 1 {
+                    } else if kind == .weight, bodyStore.sources.count > 1 {
                         sourceMenu
                     }
                 }
@@ -79,6 +82,14 @@ struct ReportsView: View {
             .sheet(item: $shareItem) { item in
                 ActivityView(items: [item.image])
             }
+        }
+    }
+
+    private var navTitle: String {
+        switch kind {
+        case .bp: return titles[page]
+        case .weight: return WeightReportView.titles[weightPage]
+        case .diet: return DietReportView.titles[dietPage]
         }
     }
 
