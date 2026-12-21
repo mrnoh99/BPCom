@@ -23,10 +23,14 @@ struct RootView: View {
                 .noTopScrollBlur()
                 .tabItem { Label("Reports", systemImage: "chart.line.uptrend.xyaxis") }
                 .tag(2)
+            DietView()
+                .noTopScrollBlur()
+                .tabItem { Label("Diet", systemImage: "fork.knife") }
+                .tag(3)
             SettingsView()
                 .noTopScrollBlur()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
-                .tag(3)
+                .tag(4)
         }
         .toolbarBackground(Theme.tabBar, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)

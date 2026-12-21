@@ -310,3 +310,47 @@ extension CSV {
         return (lines.joined(separator: "\n"), items.count)
     }
 }
+
+// MARK: - Diet diary export
+
+extension CSV {
+    /// One row per meal (the day's mood, exercise and notes repeated on its rows); a day
+    /// with only mood/exercise/notes gets one row without meal columns.
+    static func exportDiet(meals: [MealEntry], days: [DietDay]) -> (text: String, count: Int) {
+        let cal = Calendar.current
+        let dayFormat = DateFormatter()
+        dayFormat.locale = Locale(identifier: "en_US_POSIX")
+        dayFormat.dateFormat = "yyyy-MM-dd"
+        let timeFormat = DateFormatter()
+        timeFormat.locale = Locale(identifier: "en_US_POSIX")
+        timeFormat.dateFormat = "HH:mm"
+        func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+
+        let header = ["Date", "Time", "Place", "Food", "Amount", "Hunger (1-5)", "Mood",
+                      "Exercise", "Exercise (min)", "Symptoms / Questions"]
+        var lines = [header.map(q).joined(separator: ",")]
+
+        let dayRecords = Dictionary(days.map { (cal.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { a, _ in a })
+        let mealsByDay = Dictionary(grouping: meals) { cal.startOfDay(for: $0.date) }
+        let allDays = Set(dayRecords.filter { !$0.value.isEmpty }.keys).union(mealsByDay.keys).sorted(by: >)
+
+        var rows = 0
+        for d in allDays {
+            let r = dayRecords[d]
+            let mood = r?.mood.flatMap(Mood.init(rawValue:))?.title ?? ""
+            let dayFields = [mood, r?.exerciseType ?? "", r?.exerciseMinutes.map(String.init) ?? "", r?.notes ?? ""]
+            let list = (mealsByDay[d] ?? []).sorted { $0.date < $1.date }
+            if list.isEmpty {
+                lines.append((([dayFormat.string(from: d), "", "", "", "", ""]) + dayFields).map(q).joined(separator: ","))
+                rows += 1
+            }
+            for m in list {
+                let fields = [dayFormat.string(from: d), timeFormat.string(from: m.date), m.place, m.food,
+                              m.amount, String(m.hunger)] + dayFields
+                lines.append(fields.map(q).joined(separator: ","))
+                rows += 1
+            }
+        }
+        return (lines.joined(separator: "\n"), rows)
+    }
+}

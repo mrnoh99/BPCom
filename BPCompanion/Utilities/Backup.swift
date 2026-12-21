@@ -15,6 +15,27 @@ enum Backup {
         var ownerName: String?
         var readings: [ReadingItem]
         var bodyRecords: [BodyItem]
+        /// Diet diary (absent in backups made before the Diet tab existed).
+        var dietDays: [DietDayItem]?
+        var meals: [MealItem]?
+    }
+
+    struct DietDayItem: Codable {
+        var id: UUID
+        var day: Date
+        var mood: Int?
+        var exerciseType: String
+        var exerciseMinutes: Int?
+        var notes: String
+    }
+
+    struct MealItem: Codable {
+        var id: UUID
+        var date: Date
+        var place: String
+        var food: String
+        var amount: String
+        var hunger: Int
     }
 
     struct ReadingItem: Codable {
@@ -53,9 +74,11 @@ enum Backup {
     // MARK: Back up
 
     @MainActor
-    static func make(context: ModelContext) throws -> (data: Data, readings: Int, body: Int) {
+    static func make(context: ModelContext) throws -> (data: Data, readings: Int, body: Int, meals: Int) {
         let readings = try context.fetch(FetchDescriptor<Reading>(sortBy: [SortDescriptor(\.date)]))
         let records = try context.fetch(FetchDescriptor<BodyRecord>(sortBy: [SortDescriptor(\.date)]))
+        let days = try context.fetch(FetchDescriptor<DietDay>(sortBy: [SortDescriptor(\.day)]))
+        let meals = try context.fetch(FetchDescriptor<MealEntry>(sortBy: [SortDescriptor(\.date)]))
         let file = File(
             created: .now,
             ownerName: UserDefaults.standard.string(forKey: SettingsKey.ownerName),
@@ -70,8 +93,16 @@ enum Backup {
                          muscle: $0.muscle, water: $0.water, protein: $0.protein,
                          visceralFat: $0.visceralFat, boneMass: $0.boneMass, bmr: $0.bmr,
                          bodyAge: $0.bodyAge, impedance: $0.impedance, height: $0.height)
+            },
+            dietDays: days.map {
+                DietDayItem(id: $0.id, day: $0.day, mood: $0.mood, exerciseType: $0.exerciseType,
+                            exerciseMinutes: $0.exerciseMinutes, notes: $0.notes)
+            },
+            meals: meals.map {
+                MealItem(id: $0.id, date: $0.date, place: $0.place, food: $0.food,
+                         amount: $0.amount, hunger: $0.hunger)
             })
-        return (try encoder.encode(file), readings.count, records.count)
+        return (try encoder.encode(file), readings.count, records.count, meals.count)
     }
 
     // MARK: Restore
@@ -136,6 +167,43 @@ enum Backup {
             fill(\.visceralFat, item.visceralFat); fill(\.boneMass, item.boneMass); fill(\.bmr, item.bmr)
             fill(\.bodyAge, item.bodyAge); fill(\.impedance, item.impedance); fill(\.height, item.height)
         }
+
+        // Diet diary: meals by id or same minute + food; days by date (fill empty fields).
+        let haveMeals = try context.fetch(FetchDescriptor<MealEntry>())
+        var mealIDs = Set(haveMeals.map(\.id))
+        func mealKey(_ d: Date, _ food: String) -> String { "\(Int(d.timeIntervalSince1970 / 60))-\(food)" }
+        var mealKeys = Set(haveMeals.map { mealKey($0.date, $0.food) })
+        var mealsAdded = 0
+        for item in file.meals ?? [] {
+            let k = mealKey(item.date, item.food)
+            guard !mealIDs.contains(item.id), !mealKeys.contains(k) else { continue }
+            let m = MealEntry(date: item.date, place: item.place, food: item.food,
+                              amount: item.amount, hunger: item.hunger)
+            m.id = item.id
+            context.insert(m)
+            mealIDs.insert(item.id)
+            mealKeys.insert(k)
+            mealsAdded += 1
+        }
+        let haveDays = try context.fetch(FetchDescriptor<DietDay>())
+        var dayByStart = Dictionary(haveDays.map { (Calendar.current.startOfDay(for: $0.day), $0) },
+                                    uniquingKeysWith: { a, _ in a })
+        for item in file.dietDays ?? [] {
+            let start = Calendar.current.startOfDay(for: item.day)
+            let d: DietDay
+            if let found = dayByStart[start] {
+                d = found
+            } else {
+                d = DietDay(day: start)
+                d.id = item.id
+                context.insert(d)
+                dayByStart[start] = d
+            }
+            if d.mood == nil { d.mood = item.mood }
+            if d.exerciseType.isEmpty { d.exerciseType = item.exerciseType }
+            if d.exerciseMinutes == nil { d.exerciseMinutes = item.exerciseMinutes }
+            if d.notes.isEmpty { d.notes = item.notes }
+        }
         try context.save()
 
         // Name: take the backup's when this install still has the default.
@@ -147,7 +215,7 @@ enum Backup {
 
         HealthSync.shared.upsert(added)
         let skipped = file.readings.count - added.count
-        var msg = "Restored \(added.count) blood pressure readings and \(bodyAdded) weigh-ins"
+        var msg = "Restored \(added.count) blood pressure readings, \(bodyAdded) weigh-ins and \(mealsAdded) meals"
         msg += " from the backup of \(file.created.formatted(date: .abbreviated, time: .shortened))."
         if skipped > 0 { msg += " \(skipped) readings were already here." }
         return msg
