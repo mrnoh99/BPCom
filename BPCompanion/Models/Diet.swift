@@ -39,17 +39,20 @@ final class MealEntry {
     var amount: String = ""
     /// 1 (not hungry) … 5 (starving).
     var hunger: Int = 3
+    /// Calories in kcal (optional).
+    var kcal: Int?
     /// Small JPEG of the meal (kept out of the main store, synced as an iCloud asset).
     @Attribute(.externalStorage) var photo: Data?
 
     init(date: Date, place: String = "", food: String = "", amount: String = "",
-         hunger: Int = 3, photo: Data? = nil) {
+         hunger: Int = 3, kcal: Int? = nil, photo: Data? = nil) {
         self.id = UUID()
         self.date = date
         self.place = place
         self.food = food
         self.amount = amount
         self.hunger = hunger
+        self.kcal = kcal
         self.photo = photo
     }
 }
