@@ -34,6 +34,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @State private var healthResult: String?
     @State private var aiResult: String?
+    @State private var showDietExport = false
     @State private var sourcesExpanded = false
     @ObservedObject private var bodyStore = BodyStore.shared
 
@@ -82,6 +83,12 @@ struct SettingsView: View {
                         Task { await prepareExport() }
                     } label: {
                         Label("Export All Data (CSV)", systemImage: "square.and.arrow.up")
+                    }
+
+                    Button {
+                        showDietExport = true
+                    } label: {
+                        Label("Export Diet by Date (CSV)", systemImage: "fork.knife")
                     }
 
                     Button {
@@ -286,6 +293,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .orangeNavigationBar()
+            .sheet(isPresented: $showDietExport) { DietExportView() }
             .fileExporter(isPresented: $showExporter,
                           document: exportDoc,
                           contentType: exportDoc?.contentType ?? .json,

@@ -14,7 +14,7 @@ struct DietView: View {
     @State private var day = Calendar.current.startOfDay(for: .now)
     @State private var showAdd = false
     @State private var editing: MealEntry?
-    @State private var showExport = false
+    @State private var deleting: MealEntry?
 
     // Local copies of the day's text so typing never fights the database refresh.
     @State private var exerciseTypeText = ""
@@ -27,6 +27,8 @@ struct DietView: View {
     private var meals: [MealEntry] {
         allMeals.filter { cal.isDate($0.date, inSameDayAs: day) }
     }
+
+    private var totalKcal: Int { meals.reduce(0) { $0 + ($1.kcal ?? 0) } }
 
     private var record: DietDay? {
         allDays.first { cal.isDate($0.day, inSameDayAs: day) }
@@ -74,8 +76,12 @@ struct DietView: View {
             .sheet(item: $editing) { m in
                 MealEntryView(day: day, editing: m, previous: nil)
             }
-            .sheet(isPresented: $showExport) {
-                DietExportView(initialDay: day, meals: allMeals, days: allDays)
+            .confirmationDialog("Delete this meal?", isPresented: Binding(
+                get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    if let m = deleting { context.delete(m); try? context.save() }
+                    deleting = nil
+                }
             }
             .task { await bodyStore.refresh() }
             .onAppear { loadDrafts() }
@@ -156,15 +162,7 @@ struct DietView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-
-            Button { showExport = true } label: {
-                Label("Export CSV…", systemImage: "square.and.arrow.up").font(.subheadline)
-            }
-            .buttonStyle(.borderless)
-            .tint(Theme.orangeLight)
-            .padding(.vertical, 10)
+            .padding(12)
 
             if meals.isEmpty {
                 Text("No meals recorded for this day.")
@@ -172,9 +170,30 @@ struct DietView: View {
                     .padding(.bottom, 16)
             } else {
                 VStack(spacing: 1) {
+                    if totalKcal > 0 {
+                        HStack {
+                            Text("Total").foregroundStyle(Theme.label)
+                            Spacer()
+                            Text("\(totalKcal) kcal").fontWeight(.semibold).foregroundStyle(Theme.orangeLight)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Theme.cellHeader)
+                    }
                     ForEach(meals) { m in
-                        Button { editing = m } label: { mealRow(m) }
+                        HStack(spacing: 0) {
+                            Button { editing = m } label: { mealRow(m) }
+                                .buttonStyle(.plain)
+                            Button { deleting = m } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(Theme.high)
+                                    .frame(width: 44)
+                                    .frame(maxHeight: .infinity)
+                            }
                             .buttonStyle(.plain)
+                            .background(Theme.cell)
+                            .accessibilityLabel("Delete Meal")
+                        }
                     }
                 }
                 .background(Theme.gridLine)
@@ -202,8 +221,9 @@ struct DietView: View {
                 Text(m.food)
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !m.amount.isEmpty {
-                    Text(m.amount).font(.caption).foregroundStyle(Theme.secondaryText)
+                let detail = [m.amount, m.kcal.map { "\($0) kcal" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
             Text("\(m.hunger)")
@@ -361,6 +381,7 @@ struct MealEntryView: View {
     @State private var food: String
     @State private var amount: String
     @State private var hunger: Int
+    @State private var kcalText: String
     @State private var confirmDelete = false
 
     // Photo: take or choose one, then read it (food kind, label text, barcode).
@@ -398,6 +419,7 @@ struct MealEntryView: View {
         _food = State(initialValue: editing?.food ?? "")
         _amount = State(initialValue: editing?.amount ?? "")
         _hunger = State(initialValue: editing?.hunger ?? 3)
+        _kcalText = State(initialValue: editing?.kcal.map(String.init) ?? "")
         _photoData = State(initialValue: editing?.photo)
     }
 
@@ -409,6 +431,10 @@ struct MealEntryView: View {
                     TextField("Place (home, office, restaurant …)", text: $place)
                     TextField("Food (what you ate)", text: $food)
                     TextField("Amount (1 bowl, half …)", text: $amount)
+                    HStack {
+                        TextField("Calories", text: $kcalText).keyboardType(.numberPad)
+                        Text("kcal").foregroundStyle(.secondary)
+                    }
                 }
                 photoSection
                 if let aiResult { aiSuggestionSection(aiResult) }
@@ -530,17 +556,12 @@ struct MealEntryView: View {
                     if !r.brand.isEmpty { chip(r.brand, "tag") { addFood(r.brand) } }
                     if !r.amount.isEmpty { chip(r.amount, "scalemass") { amount = r.amount } }
                     if r.kcal > 0 {
-                        chip("≈ \(r.kcal) kcal", "flame") { addToAmount("≈ \(r.kcal) kcal") }
+                        chip("≈ \(r.kcal) kcal", "flame") { kcalText = String(r.kcal) }
                     }
                 }
                 .padding(.vertical, 4)
             }
         }
-    }
-
-    private func addToAmount(_ text: String) {
-        guard !amount.contains(text) else { return }
-        amount = amount.trimmingCharacters(in: .whitespaces).isEmpty ? text : amount + " · " + text
     }
 
     private func startAI() {
@@ -570,6 +591,7 @@ struct MealEntryView: View {
                 addFood([r.brand, r.food].filter { !$0.isEmpty }.joined(separator: " · "))
             }
             if amount.trimmingCharacters(in: .whitespaces).isEmpty { amount = r.amount }
+            if kcalText.isEmpty, r.kcal > 0 { kcalText = String(r.kcal) }
         } catch {
             aiError = error.localizedDescription
         }
@@ -644,12 +666,13 @@ struct MealEntryView: View {
         let place = place.trimmingCharacters(in: .whitespaces)
         let food = food.trimmingCharacters(in: .whitespaces)
         let amount = amount.trimmingCharacters(in: .whitespaces)
+        let kcal = Int(kcalText.filter(\.isNumber))
         if let m = editing {
-            m.date = date; m.place = place; m.food = food; m.amount = amount; m.hunger = hunger
+            m.date = date; m.place = place; m.food = food; m.amount = amount; m.hunger = hunger; m.kcal = kcal
             m.photo = photoData
         } else {
             context.insert(MealEntry(date: date, place: place, food: food, amount: amount,
-                                     hunger: hunger, photo: photoData))
+                                     hunger: hunger, kcal: kcal, photo: photoData))
         }
         try? context.save()
         dismiss()
@@ -659,9 +682,8 @@ struct MealEntryView: View {
 
 /// Pick a start and end date and save the diet diary between them (inclusive) as a CSV file.
 struct DietExportView: View {
-    let initialDay: Date
-    let meals: [MealEntry]
-    let days: [DietDay]
+    @Query private var meals: [MealEntry]
+    @Query private var days: [DietDay]
 
     @Environment(\.dismiss) private var dismiss
     @State private var from: Date
@@ -670,13 +692,11 @@ struct DietExportView: View {
     @State private var document = CSVDocument(text: "")
     @State private var message: String?
 
-    init(initialDay: Date, meals: [MealEntry], days: [DietDay]) {
-        self.initialDay = initialDay
-        self.meals = meals
-        self.days = days
+    init() {
         let cal = Calendar.current
-        _to = State(initialValue: cal.startOfDay(for: initialDay))
-        _from = State(initialValue: cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: initialDay)) ?? initialDay)
+        let today = cal.startOfDay(for: .now)
+        _to = State(initialValue: today)
+        _from = State(initialValue: cal.date(byAdding: .day, value: -6, to: today) ?? today)
     }
 
     private var inRange: Int {
