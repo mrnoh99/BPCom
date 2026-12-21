@@ -88,7 +88,7 @@ enum Backup {
     // MARK: Back up
 
     @MainActor
-    static func make(context: ModelContext) throws -> (data: Data, readings: Int, body: Int, meals: Int) {
+    static func make(context: ModelContext, includePhotos: Bool = true) throws -> (data: Data, readings: Int, body: Int, meals: Int) {
         let readings = try context.fetch(FetchDescriptor<Reading>(sortBy: [SortDescriptor(\.date)]))
         let records = try context.fetch(FetchDescriptor<BodyRecord>(sortBy: [SortDescriptor(\.date)]))
         let days = try context.fetch(FetchDescriptor<DietDay>(sortBy: [SortDescriptor(\.day)]))
@@ -116,7 +116,8 @@ enum Backup {
             meals: meals.map {
                 MealItem(id: $0.id, date: $0.date, place: $0.place, food: $0.food,
                          amount: $0.amount, hunger: $0.hunger, kcal: $0.kcal, carbsG: $0.carbsG,
-                         proteinG: $0.proteinG, fatG: $0.fatG, sodiumMg: $0.sodiumMg, photo: $0.photo)
+                         proteinG: $0.proteinG, fatG: $0.fatG, sodiumMg: $0.sodiumMg,
+                         photo: includePhotos ? $0.photo : nil)
             },
             favorites: favorites.map {
                 FavoriteItem(id: $0.id, food: $0.food, amount: $0.amount, place: $0.place, kcal: $0.kcal,

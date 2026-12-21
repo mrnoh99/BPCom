@@ -132,7 +132,8 @@ struct DoctorReportView: View {
                     .font(.system(size: 9)).foregroundStyle(muted)
             }
             Rectangle().fill(accent).frame(height: 1.5)
-            content()
+            // One compact stack: the page's 10 pt spacing would push a full summary off the page.
+            VStack(alignment: .leading, spacing: 3) { content() }
             Spacer(minLength: 0)
             Text(AppInfo.credit).font(.system(size: 8)).foregroundStyle(muted)
         }
@@ -179,7 +180,7 @@ struct DoctorReportView: View {
                 }
                 .chartXScale(domain: p.from...p.end)
                 .chartYScale(domain: 40...200)
-                .frame(height: 130)
+                .frame(height: 110)
                 Text("Blue: systolic · Purple: diastolic (mmHg)").font(.system(size: 8)).foregroundStyle(muted)
             }
 
@@ -214,7 +215,7 @@ struct DoctorReportView: View {
                     }
                     .chartXScale(domain: p.from...p.end)
                     .chartYScale(domain: (weights.map(\.value).min()! - 1)...(weights.map(\.value).max()! + 1))
-                    .frame(height: 110)
+                    .frame(height: 90)
                 }
             }
 
@@ -246,7 +247,7 @@ struct DoctorReportView: View {
                 let notes = ds.filter { !$0.notes.isEmpty }.sorted { $0.day < $1.day }
                 if !notes.isEmpty {
                     heading("Symptoms / questions")
-                    ForEach(notes.prefix(6), id: \.id) { n in
+                    ForEach(notes.prefix(4), id: \.id) { n in
                         Text("\(Fmt.date(n.day)): \(n.notes)").font(.system(size: 9)).lineLimit(2)
                     }
                 }
