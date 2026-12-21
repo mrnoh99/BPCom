@@ -56,7 +56,6 @@ struct SettingsView: View {
                     } label: {
                         Label("Back Up All Data", systemImage: "externaldrive.badge.plus")
                     }
-                    .disabled(readings.isEmpty && bodyStore.importedCount == 0)
 
                     Menu {
                         if cloudBackups.isEmpty {
@@ -83,7 +82,6 @@ struct SettingsView: View {
                     } label: {
                         Label("Export All Data (CSV)", systemImage: "square.and.arrow.up")
                     }
-                    .disabled(readings.isEmpty && !bodyStore.hasAnyData)
 
                     Button {
                         importKind = .bp
@@ -361,12 +359,16 @@ struct SettingsView: View {
         await bodyStore.refresh()
         let day = Self.fileDate.string(from: .now)
         let body = CSV.exportBody()
+        let meals = (try? context.fetch(FetchDescriptor<MealEntry>())) ?? []
+        let days = (try? context.fetch(FetchDescriptor<DietDay>())) ?? []
+        let diet = CSV.exportDiet(meals: meals, days: days)
         exportDoc = ExportDocument(.folder([
             "BloodPressure_Data_\(day).csv": CSV.export(readings),
             "Body_Data_\(day).csv": body.text,
+            "Diet_Data_\(day).csv": diet.text,
         ]))
         exportName = "BPCompanion_Export_\(day)"
-        exportSummary = "Exported \(readings.count) blood pressure readings and \(body.count) weigh-ins."
+        exportSummary = "Exported \(readings.count) blood pressure readings, \(body.count) weigh-ins and \(meals.count) meals."
         showExporter = true
     }
 
@@ -379,7 +381,7 @@ struct SettingsView: View {
             do {
                 let b = try Backup.make(context: context)
                 let name = "BPCompanion_Backup_\(Self.backupStamp.string(from: .now))"
-                let summary = "Backed up \(b.readings) blood pressure readings and \(b.body) weigh-ins"
+                let summary = "Backed up \(b.readings) blood pressure readings, \(b.body) weigh-ins and \(b.meals) meals"
                 do {
                     let url = try await BackupFolder.save(b.data, name: name)
                     showDataResult("\(summary) to iCloud Drive › BPCompanion › \(url.lastPathComponent).")

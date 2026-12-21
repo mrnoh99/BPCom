@@ -1,0 +1,430 @@
+import SwiftUI
+import SwiftData
+
+/// Diet tab: the paper food diary on the phone. For each day — the meals (time, place,
+/// kind of food, amount, hunger), mood, exercise and symptoms/questions. Each meal is
+/// added on its own with the Add Meal button right under the date.
+struct DietView: View {
+    @Environment(\.modelContext) private var context
+    @Query(sort: \MealEntry.date) private var allMeals: [MealEntry]
+    @Query private var allDays: [DietDay]
+    @ObservedObject private var bodyStore = BodyStore.shared
+
+    @State private var day = Calendar.current.startOfDay(for: .now)
+    @State private var showAdd = false
+    @State private var editing: MealEntry?
+
+    // Local copies of the day's text so typing never fights the database refresh.
+    @State private var exerciseTypeText = ""
+    @State private var exerciseMinutesText = ""
+    @State private var notesText = ""
+
+    private var cal: Calendar { .current }
+    private var isToday: Bool { cal.isDateInToday(day) }
+
+    private var meals: [MealEntry] {
+        allMeals.filter { cal.isDate($0.date, inSameDayAs: day) }
+    }
+
+    private var record: DietDay? {
+        allDays.first { cal.isDate($0.day, inSameDayAs: day) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    dateHeader
+                    Theme.separator.frame(height: 4)
+
+                    mealsSection
+                    Theme.separator.frame(height: 4)
+
+                    moodSection
+                    Theme.separator.frame(height: 4)
+
+                    exerciseSection
+                    Theme.separator.frame(height: 4)
+
+                    notesSection
+
+                    goalSection
+                }
+                .readableWidth()
+                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.background)
+            .navigationTitle("Diet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showAdd = true } label: {
+                        Image(systemName: "plus.circle").font(.title2)
+                    }
+                    .accessibilityLabel("Add Meal")
+                }
+            }
+            .orangeNavigationBar()
+            .sheet(isPresented: $showAdd) {
+                MealEntryView(day: day, editing: nil, previous: meals.last)
+            }
+            .sheet(item: $editing) { m in
+                MealEntryView(day: day, editing: m, previous: nil)
+            }
+            .task { await bodyStore.refresh() }
+            .onAppear { loadDrafts() }
+            .onChange(of: day) { _, _ in loadDrafts() }
+            .onChange(of: allDays.count) { _, _ in loadDrafts() }
+            .onChange(of: exerciseTypeText) { _, v in
+                if (record?.exerciseType ?? "") != v { ensureRecord().exerciseType = v }
+            }
+            .onChange(of: exerciseMinutesText) { _, v in
+                let minutes = Int(v.filter(\.isNumber))
+                if record?.exerciseMinutes != minutes { ensureRecord().exerciseMinutes = minutes }
+            }
+            .onChange(of: notesText) { _, v in
+                if (record?.notes ?? "") != v { ensureRecord().notes = v }
+            }
+        }
+    }
+
+    // MARK: Date
+
+    private var dateHeader: some View {
+        VStack(spacing: 4) {
+            HStack {
+                arrow("chevron.left", enabled: true) { shift(-1) }
+                Spacer()
+                VStack(spacing: 2) {
+                    Text(day.formatted(.dateTime.year().month().day()))
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                    Text(day.formatted(.dateTime.weekday(.wide)))
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.label)
+                }
+                Spacer()
+                arrow("chevron.right", enabled: !isToday) { shift(1) }
+            }
+            if !isToday {
+                Button {
+                    withAnimation { day = cal.startOfDay(for: .now) }
+                } label: {
+                    Label("Today", systemImage: "arrow.uturn.forward")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.orange))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 8)
+        .background(Theme.background)
+    }
+
+    private func arrow(_ name: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button { withAnimation { action() } } label: {
+            Image(systemName: name).font(.title2).frame(width: 44, height: 44)
+        }
+        .foregroundStyle(enabled ? Color.white.opacity(0.85) : Color.white.opacity(0.25))
+        .disabled(!enabled)
+    }
+
+    private func shift(_ days: Int) {
+        guard let d = cal.date(byAdding: .day, value: days, to: day) else { return }
+        day = min(d, cal.startOfDay(for: .now))
+    }
+
+    // MARK: Meals
+
+    private var mealsSection: some View {
+        VStack(spacing: 0) {
+            Button { showAdd = true } label: {
+                Label("Add Meal", systemImage: "plus.circle.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Theme.orange, in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .padding(12)
+
+            if meals.isEmpty {
+                Text("No meals recorded for this day.")
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.bottom, 16)
+            } else {
+                VStack(spacing: 1) {
+                    mealHeader
+                    ForEach(meals) { m in
+                        Button { editing = m } label: { mealRow(m) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .background(Theme.gridLine)
+            }
+        }
+    }
+
+    private var mealHeader: some View {
+        HStack(spacing: 6) {
+            Text("Time").frame(width: 48, alignment: .leading)
+            Text("Place").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Food").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Amount").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Hunger").frame(width: 50)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Theme.label)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Theme.cellHeader)
+    }
+
+    private func mealRow(_ m: MealEntry) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(Fmt.time(m.date)).frame(width: 48, alignment: .leading)
+            Text(m.place).frame(maxWidth: .infinity, alignment: .leading)
+            Text(m.food).frame(maxWidth: .infinity, alignment: .leading)
+            Text(m.amount).frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(m.hunger)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Hunger.color(m.hunger)))
+                .frame(width: 50)
+        }
+        .font(.subheadline)
+        .foregroundStyle(Theme.primaryText)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .background(Theme.cell)
+        .contentShape(Rectangle())
+    }
+
+    // MARK: Mood
+
+    private var moodSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("MOOD")
+            HStack(spacing: 8) {
+                ForEach(Mood.allCases, id: \.self) { m in
+                    let selected = record?.mood == m.rawValue
+                    Button {
+                        ensureRecord().mood = selected ? nil : m.rawValue
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: m.symbol).font(.title3)
+                            Text(m.title).font(.caption)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(selected ? m.color : Theme.cell, in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundStyle(selected ? Color.white : Theme.primaryText)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    // MARK: Exercise
+
+    private var exerciseSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("EXERCISE")
+            HStack(spacing: 10) {
+                TextField("Type (walking, cycling …)", text: $exerciseTypeText)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Min", text: $exerciseMinutesText)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 80)
+                Text("min").foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    // MARK: Symptoms / questions
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("SYMPTOMS / QUESTIONS")
+            TextEditor(text: $notesText)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 100)
+                .padding(8)
+                .background(Theme.cell, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+        }
+    }
+
+    // MARK: Weight goal
+
+    /// Standard weight = (height cm − 100) × 0.9. If that is more than 10 % below the current
+    /// weight, the first goal is just 10 % off the current weight (a gentler first step).
+    @ViewBuilder
+    private var goalSection: some View {
+        if let h = bodyStore.latestHeight()?.value, h > 110,
+           let w = bodyStore.latest(.weight)?.value, w > 0 {
+            let standard = (h - 100) * 0.9
+            let excess = w - standard
+            let firstGoal = excess > w * 0.1 ? w * 0.9 : standard
+            VStack(alignment: .leading, spacing: 0) {
+                Theme.separator.frame(height: 4)
+                SectionTitle("WEIGHT GOAL")
+                VStack(spacing: 1) {
+                    goalRow("STANDARD WEIGHT", String(format: "%.1f kg", standard))
+                    goalRow("CURRENT", String(format: "%.1f kg", w))
+                    if excess > 0 {
+                        goalRow("FIRST GOAL", String(format: "%.1f kg", firstGoal))
+                        goalRow("TO LOSE", String(format: "%.1f kg", w - firstGoal))
+                    } else {
+                        goalRow("STATUS", "At or below standard")
+                    }
+                }
+                .background(Theme.gridLine)
+            }
+        }
+    }
+
+    private func goalRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .foregroundStyle(Theme.label)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            Text(value)
+                .foregroundStyle(Theme.primaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.body)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 8)
+        .background(Theme.cell)
+    }
+
+    // MARK: Data
+
+    /// The day's record, created on the first edit.
+    private func ensureRecord() -> DietDay {
+        let start = cal.startOfDay(for: day)
+        var descriptor = FetchDescriptor<DietDay>(predicate: #Predicate { $0.day == start })
+        descriptor.fetchLimit = 1
+        if let found = try? context.fetch(descriptor).first { return found }
+        let r = DietDay(day: start)
+        context.insert(r)
+        return r
+    }
+
+    private func loadDrafts() {
+        exerciseTypeText = record?.exerciseType ?? ""
+        exerciseMinutesText = record?.exerciseMinutes.map(String.init) ?? ""
+        notesText = record?.notes ?? ""
+    }
+}
+
+// MARK: - Add / edit one meal
+
+struct MealEntryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+
+    private let editing: MealEntry?
+
+    @State private var date: Date
+    @State private var place: String
+    @State private var food: String
+    @State private var amount: String
+    @State private var hunger: Int
+    @State private var confirmDelete = false
+
+    /// - Parameters:
+    ///   - day: the diary day the meal belongs to.
+    ///   - editing: meal to edit, or nil to add one.
+    ///   - previous: the day's last meal, used to pre-fill the place for the next one.
+    init(day: Date, editing: MealEntry?, previous: MealEntry?) {
+        self.editing = editing
+        let cal = Calendar.current
+        let start: Date
+        if let editing {
+            start = editing.date
+        } else if cal.isDateInToday(day) {
+            start = .now
+        } else {
+            start = cal.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day
+        }
+        _date = State(initialValue: start)
+        _place = State(initialValue: editing?.place ?? previous?.place ?? "")
+        _food = State(initialValue: editing?.food ?? "")
+        _amount = State(initialValue: editing?.amount ?? "")
+        _hunger = State(initialValue: editing?.hunger ?? 3)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("Time", selection: $date, displayedComponents: [.date, .hourAndMinute])
+                    TextField("Place (home, office, restaurant …)", text: $place)
+                    TextField("Food (what you ate)", text: $food)
+                    TextField("Amount (1 bowl, half …)", text: $amount)
+                }
+                Section("Hunger") {
+                    Picker("Hunger", selection: $hunger) {
+                        ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("\(hunger) · \(Hunger.label(hunger))")
+                        .font(.subheadline)
+                        .foregroundStyle(Hunger.color(hunger))
+                }
+                if editing != nil {
+                    Section {
+                        Button("Delete Meal", role: .destructive) { confirmDelete = true }
+                    }
+                }
+            }
+            .navigationTitle(editing == nil ? "Add Meal" : "Edit Meal")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .fontWeight(.semibold)
+                        .disabled(food.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .confirmationDialog("Delete this meal?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    if let editing { context.delete(editing) }
+                    dismiss()
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func save() {
+        let place = place.trimmingCharacters(in: .whitespaces)
+        let food = food.trimmingCharacters(in: .whitespaces)
+        let amount = amount.trimmingCharacters(in: .whitespaces)
+        if let m = editing {
+            m.date = date; m.place = place; m.food = food; m.amount = amount; m.hunger = hunger
+        } else {
+            context.insert(MealEntry(date: date, place: place, food: food, amount: amount, hunger: hunger))
+        }
+        try? context.save()
+        dismiss()
+    }
+}
