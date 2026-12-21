@@ -12,7 +12,7 @@ struct HistoryView: View {
     @State private var editing: Reading?
 
     /// Blood pressure readings, or weigh-ins from Apple Health (YUNMAI).
-    private enum Mode: String, CaseIterable { case bp = "Blood Pressure", weight = "Weight" }
+    private enum Mode: String, CaseIterable { case bp = "Blood Pressure", weight = "Weight", diet = "Diet" }
     @State private var mode: Mode = .bp
 
     private struct MonthSection: Identifiable {
@@ -61,6 +61,8 @@ struct HistoryView: View {
                     }
                 case .weight:
                     WeightHistoryList()
+                case .diet:
+                    DietHistoryList()
                 }
             }
             .background(Theme.background)
@@ -79,10 +81,12 @@ struct HistoryView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showAdd = true } label: {
-                        Image(systemName: "plus.circle").font(.title2)
+                    if mode == .bp {
+                        Button { showAdd = true } label: {
+                            Image(systemName: "plus.circle").font(.title2)
+                        }
+                        .accessibilityLabel("Add Entry")
                     }
-                    .accessibilityLabel("Add Entry")
                 }
             }
             .orangeNavigationBar()
