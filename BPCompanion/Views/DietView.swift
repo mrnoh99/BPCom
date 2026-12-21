@@ -367,6 +367,13 @@ struct MealEntryView: View {
     @State private var scanning = false
     @State private var scan: FoodScanResult?
 
+    // Claude (AI) reading of the photo, started with the Analyze with AI button.
+    @State private var aiJPEG: Data?
+    @State private var aiBusy = false
+    @State private var aiResult: AIFood?
+    @State private var aiError: String?
+    @State private var confirmAI = false
+
     /// - Parameters:
     ///   - day: the diary day the meal belongs to.
     ///   - editing: meal to edit, or nil to add one.
@@ -400,6 +407,7 @@ struct MealEntryView: View {
                     TextField("Amount (1 bowl, half …)", text: $amount)
                 }
                 photoSection
+                if let aiResult { aiSuggestionSection(aiResult) }
                 if let scan, !scanning { suggestionSection(scan) }
                 Section("Hunger") {
                     Picker("Hunger", selection: $hunger) {
@@ -473,8 +481,28 @@ struct MealEntryView: View {
                 .buttonStyle(.borderless)
             }
             if photoData != nil {
-                Button("Remove Photo", role: .destructive) { photoData = nil; scan = nil }
-                    .buttonStyle(.borderless)
+                Button { startAI() } label: {
+                    Label(aiBusy ? "Asking Claude…" : "Analyze with AI", systemImage: "sparkles")
+                }
+                .buttonStyle(.borderless)
+                .disabled(aiBusy)
+                .confirmationDialog("Send this photo to Claude?", isPresented: $confirmAI,
+                                    titleVisibility: .visible) {
+                    Button("Send Photo") {
+                        UserDefaults.standard.set(true, forKey: AIFoodAnalyzer.consentKey)
+                        Task { await runAI() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("The photo is sent over the internet to Anthropic's Claude to identify the food. Nothing else is sent.")
+                }
+                if aiBusy { HStack(spacing: 8) { ProgressView(); Text("Claude is looking at the photo…").foregroundStyle(.secondary) } }
+                if let aiError { Text(aiError).font(.footnote).foregroundStyle(Theme.high) }
+
+                Button("Remove Photo", role: .destructive) {
+                    photoData = nil; aiJPEG = nil; scan = nil; aiResult = nil; aiError = nil
+                }
+                .buttonStyle(.borderless)
             }
             if scanning {
                 HStack(spacing: 8) {
@@ -482,6 +510,62 @@ struct MealEntryView: View {
                     Text("Reading the photo…").foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    /// What Claude recognised, as chips to tap.
+    @ViewBuilder
+    private func aiSuggestionSection(_ r: AIFood) -> some View {
+        Section("AI result — tap to add") {
+            if r.isEmpty {
+                Text("Claude found no food in this photo.").foregroundStyle(.secondary)
+            } else {
+                FlowLayout(spacing: 8) {
+                    if !r.food.isEmpty { chip(r.food, "sparkles") { addFood(r.food) } }
+                    if !r.brand.isEmpty { chip(r.brand, "tag") { addFood(r.brand) } }
+                    if !r.amount.isEmpty { chip(r.amount, "scalemass") { amount = r.amount } }
+                    if r.kcal > 0 {
+                        chip("≈ \(r.kcal) kcal", "flame") { addToAmount("≈ \(r.kcal) kcal") }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func addToAmount(_ text: String) {
+        guard !amount.contains(text) else { return }
+        amount = amount.trimmingCharacters(in: .whitespaces).isEmpty ? text : amount + " · " + text
+    }
+
+    private func startAI() {
+        aiError = nil
+        guard AIFoodAnalyzer.hasKey else {
+            aiError = AIFoodAnalyzer.AIError.noKey.localizedDescription
+            return
+        }
+        if UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
+            Task { await runAI() }
+        } else {
+            confirmAI = true
+        }
+    }
+
+    /// Sends the photo to Claude and fills the empty Food / Amount fields with what it found.
+    private func runAI() async {
+        guard let data = aiJPEG ?? photoData else { return }
+        aiBusy = true
+        aiError = nil
+        defer { aiBusy = false }
+        do {
+            let r = try await AIFoodAnalyzer.analyze(jpeg: data)
+            aiResult = r
+            if food.trimmingCharacters(in: .whitespaces).isEmpty {
+                addFood([r.brand, r.food].filter { !$0.isEmpty }.joined(separator: " · "))
+            }
+            if amount.trimmingCharacters(in: .whitespaces).isEmpty { amount = r.amount }
+        } catch {
+            aiError = error.localizedDescription
         }
     }
 
@@ -532,6 +616,9 @@ struct MealEntryView: View {
     /// Keeps a small copy of the photo with the meal and reads it.
     private func use(_ image: UIImage) async {
         photoData = image.resized(maxSide: 800).jpegData(compressionQuality: 0.6)
+        aiJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
+        aiResult = nil
+        aiError = nil
         scanning = true
         scan = nil
         let result = await FoodScanner.scan(image.resized(maxSide: 1600))

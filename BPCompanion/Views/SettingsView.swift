@@ -33,6 +33,10 @@ struct SettingsView: View {
     @StateObject private var health = HealthSync.shared
     @Environment(\.openURL) private var openURL
     @State private var healthResult: String?
+    @AppStorage(SettingsKey.aiModel) private var aiModel = AIFoodAnalyzer.defaultModel
+    @State private var aiKeyInput = ""
+    @State private var aiKeySet = AIFoodAnalyzer.hasKey
+    @State private var aiResult: String?
     @State private var sourcesExpanded = false
     @ObservedObject private var bodyStore = BodyStore.shared
 
@@ -214,6 +218,42 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    HStack {
+                        Text("Claude API Key")
+                        Spacer()
+                        Text(aiKeySet ? "Saved" : "Not set")
+                            .foregroundStyle(aiKeySet ? Theme.normal : Theme.secondaryText)
+                    }
+                    SecureField("Paste your key (sk-ant-…)", text: $aiKeyInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Save Key") {
+                        let key = aiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { return }
+                        Keychain.save(key, account: Keychain.apiKeyAccount)
+                        aiKeyInput = ""
+                        aiKeySet = true
+                        aiResult = "API key saved on this device."
+                    }
+                    .disabled(aiKeyInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Picker("Model", selection: $aiModel) {
+                        ForEach(AIFoodAnalyzer.models, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    if aiKeySet {
+                        Button("Remove Key", role: .destructive) {
+                            Keychain.delete(Keychain.apiKeyAccount)
+                            aiKeySet = false
+                            aiResult = "API key removed."
+                        }
+                    }
+                    if let aiResult {
+                        Text(aiResult).font(.footnote).foregroundStyle(Theme.secondaryText)
+                    }
+                } header: {
+                    Text("AI Food Recognition")
+                }
+
+                Section {
                     Toggle(isOn: $iCloudSync) {
                         Label("iCloud Sync", systemImage: "icloud")
                     }
@@ -312,6 +352,7 @@ struct SettingsView: View {
                 dataInfoExpanded = false
                 dataResult = nil
                 healthResult = nil
+                aiResult = nil
                 sourcesExpanded = false
                 health.clearMessages()
             }
