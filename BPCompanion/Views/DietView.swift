@@ -372,6 +372,7 @@ struct MealEntryView: View {
     @State private var aiBusy = false
     @State private var aiResult: AIFood?
     @State private var aiError: String?
+    @State private var aiNote: String?
     @State private var confirmAI = false
 
     /// - Parameters:
@@ -482,11 +483,11 @@ struct MealEntryView: View {
             }
             if photoData != nil {
                 Button { startAI() } label: {
-                    Label(aiBusy ? "Asking Claude…" : "Analyze with AI", systemImage: "sparkles")
+                    Label(aiBusy ? "Asking AI…" : "Analyze with AI", systemImage: "sparkles")
                 }
                 .buttonStyle(.borderless)
                 .disabled(aiBusy)
-                .confirmationDialog("Send this photo to Claude?", isPresented: $confirmAI,
+                .confirmationDialog("Send this photo to an AI service?", isPresented: $confirmAI,
                                     titleVisibility: .visible) {
                     Button("Send Photo") {
                         UserDefaults.standard.set(true, forKey: AIFoodAnalyzer.consentKey)
@@ -494,13 +495,14 @@ struct MealEntryView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("The photo is sent over the internet to Anthropic's Claude to identify the food. Nothing else is sent.")
+                    Text("The photo is sent over the internet to the AI service(s) you set up in Settings (Claude, ChatGPT, Gemini or Gateway) to identify the food. Nothing else is sent.")
                 }
-                if aiBusy { HStack(spacing: 8) { ProgressView(); Text("Claude is looking at the photo…").foregroundStyle(.secondary) } }
+                if aiBusy { HStack(spacing: 8) { ProgressView(); Text("The AI is looking at the photo…").foregroundStyle(.secondary) } }
+                if let aiNote { Text(aiNote).font(.footnote).foregroundStyle(.secondary) }
                 if let aiError { Text(aiError).font(.footnote).foregroundStyle(Theme.high) }
 
                 Button("Remove Photo", role: .destructive) {
-                    photoData = nil; aiJPEG = nil; scan = nil; aiResult = nil; aiError = nil
+                    photoData = nil; aiJPEG = nil; scan = nil; aiResult = nil; aiError = nil; aiNote = nil
                 }
                 .buttonStyle(.borderless)
             }
@@ -513,12 +515,12 @@ struct MealEntryView: View {
         }
     }
 
-    /// What Claude recognised, as chips to tap.
+    /// What the AI recognised, as chips to tap.
     @ViewBuilder
     private func aiSuggestionSection(_ r: AIFood) -> some View {
         Section("AI result — tap to add") {
             if r.isEmpty {
-                Text("Claude found no food in this photo.").foregroundStyle(.secondary)
+                Text("The AI found no food in this photo.").foregroundStyle(.secondary)
             } else {
                 FlowLayout(spacing: 8) {
                     if !r.food.isEmpty { chip(r.food, "sparkles") { addFood(r.food) } }
@@ -540,8 +542,8 @@ struct MealEntryView: View {
 
     private func startAI() {
         aiError = nil
-        guard AIFoodAnalyzer.hasKey else {
-            aiError = AIFoodAnalyzer.AIError.noKey.localizedDescription
+        guard AIProviderChain.hasAnyConfiguredProvider() else {
+            aiError = AIError.noKey.localizedDescription
             return
         }
         if UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
@@ -551,15 +553,16 @@ struct MealEntryView: View {
         }
     }
 
-    /// Sends the photo to Claude and fills the empty Food / Amount fields with what it found.
+    /// Sends the photo to the AI chain and fills the empty Food / Amount fields with what it found.
     private func runAI() async {
         guard let data = aiJPEG ?? photoData else { return }
         aiBusy = true
         aiError = nil
         defer { aiBusy = false }
         do {
-            let r = try await AIFoodAnalyzer.analyze(jpeg: data)
+            let (r, provider, isFallback) = try await AIFoodAnalyzer.analyze(jpeg: data)
             aiResult = r
+            aiNote = isFallback ? "Answered by \(provider.shortName) (backup)" : "Read by \(provider.shortName)"
             if food.trimmingCharacters(in: .whitespaces).isEmpty {
                 addFood([r.brand, r.food].filter { !$0.isEmpty }.joined(separator: " · "))
             }
@@ -619,6 +622,7 @@ struct MealEntryView: View {
         aiJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         aiResult = nil
         aiError = nil
+        aiNote = nil
         scanning = true
         scan = nil
         let result = await FoodScanner.scan(image.resized(maxSide: 1600))

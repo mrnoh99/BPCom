@@ -1,9 +1,10 @@
 import Foundation
 import Security
 
-/// Small Keychain wrapper for the Claude API key (never stored in files or backups).
+/// Small Keychain wrapper for the AI API keys (never stored in files or backups).
 enum Keychain {
     static let service = "com.jaisungnoh.BPCompanion"
+    /// The Claude key keeps the account name used before several providers existed.
     static let apiKeyAccount = "anthropic-api-key"
 
     private static func query(_ account: String) -> [String: Any] {
@@ -35,7 +36,7 @@ enum Keychain {
     }
 }
 
-/// What Claude says about a photo of food.
+/// What the AI says about a photo of food.
 struct AIFood {
     var food: String
     var amount: String
@@ -46,67 +47,246 @@ struct AIFood {
     var isEmpty: Bool { food.isEmpty && amount.isEmpty && brand.isEmpty && kcal == 0 }
 }
 
-/// Identifies food in a photo with Claude (vision) over the Messages API.
-///
-/// The Swift ecosystem has no official Anthropic SDK, so this calls the HTTP API directly
-/// (`POST /v1/messages`). The user's own API key is read from the Keychain. The photo is
-/// only sent when the user taps "Analyze with AI".
-enum AIFoodAnalyzer {
-    static let models: [(id: String, name: String)] = [
-        ("claude-opus-5-5", "Opus 5.5 — most accurate"),
-        ("claude-sonnet-5-5", "Sonnet 5.5 — balanced"),
-        ("claude-haiku-5-5", "Haiku 5.5 — fastest, cheapest"),
-    ]
-    static let defaultModel = "claude-opus-5-5"
-    static let consentKey = "aiPhotoConsent"
+// MARK: - Providers (the same set-up as the PlaceCards app: several keys, a priority order)
 
-    static var model: String {
-        UserDefaults.standard.string(forKey: SettingsKey.aiModel) ?? defaultModel
-    }
+enum AIProviderType: String, CaseIterable, Identifiable {
+    case claude, openai, gemini
+    /// Listed last: an available fallback, not the first thing to reach for.
+    case gateway
 
-    static var hasKey: Bool {
-        !(Keychain.read(Keychain.apiKeyAccount) ?? "").isEmpty
-    }
+    var id: String { rawValue }
 
-    enum AIError: LocalizedError {
-        case noKey
-        case http(Int, String)
-        case refused
-        case badAnswer
-        case network(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .noKey:
-                return "Add your Claude API key in Settings › AI Food Recognition first."
-            case .http(401, _), .http(403, _):
-                return "The API key was not accepted. Check it in Settings › AI Food Recognition."
-            case .http(429, _):
-                return "Too many requests right now. Wait a moment and try again."
-            case .http(let code, let message):
-                return message.isEmpty ? "Claude returned an error (\(code))." : "Claude: \(message)"
-            case .refused:
-                return "Claude could not analyse this photo."
-            case .badAnswer:
-                return "Claude's answer could not be read. Try again."
-            case .network(let message):
-                return "No connection to Claude: \(message)"
-            }
+    var displayName: String {
+        switch self {
+        case .claude: return "Claude (Anthropic)"
+        case .openai: return "ChatGPT (OpenAI)"
+        case .gemini: return "Gemini (Google)"
+        case .gateway: return "Gateway (factchat-cloud)"
         }
     }
 
-    private static let prompt = """
-    This photo shows a meal, food, or a food package or label. Identify what the person is eating, \
-    for a diet diary. Answer in Korean.
-    - food: name of the dish or dishes, short, comma separated (for example "김치찌개, 공기밥").
-    - amount: rough portion (for example "1공기", "2조각", "약 300 g").
-    - brand: brand and product name only if a package or label is clearly visible, otherwise empty. \
-    Never invent a brand.
-    - calories_kcal: rough estimate for the whole portion shown, 0 if you cannot tell.
-    If there is no food in the photo, return empty strings and 0.
-    """
+    var shortName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .openai: return "ChatGPT"
+        case .gemini: return "Gemini"
+        case .gateway: return "Gateway"
+        }
+    }
 
-    private static let schema: [String: Any] = [
+    /// Editable in Settings; these defaults can age, so any model ID can be typed in.
+    var defaultModel: String {
+        switch self {
+        case .claude: return "claude-opus-5-5"
+        case .openai: return "gpt-4o"
+        case .gemini: return "gemini-2.0-flash"
+        case .gateway: return "claude-sonnet-5"
+        }
+    }
+
+    /// Quick picks next to the model field (Claude only: the IDs are known exactly).
+    var presetModels: [(id: String, name: String)] {
+        switch self {
+        case .claude:
+            return [("claude-opus-5-5", "Opus 5.5 — most accurate"),
+                    ("claude-sonnet-5-5", "Sonnet 5.5 — balanced"),
+                    ("claude-haiku-5-5", "Haiku 5.5 — fastest, cheapest")]
+        default:
+            return []
+        }
+    }
+
+    var keyPlaceholder: String {
+        switch self {
+        case .claude: return "sk-ant-…"
+        case .openai: return "sk-…"
+        case .gemini: return "AIza…"
+        case .gateway: return "API key"
+        }
+    }
+
+    var keychainAccount: String {
+        self == .claude ? Keychain.apiKeyAccount : "ai-key-\(rawValue)"
+    }
+
+    private var modelDefaultsKey: String {
+        self == .claude ? SettingsKey.aiModel : "aiModel.\(rawValue)"
+    }
+
+    var model: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: modelDefaultsKey)?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            return stored.isEmpty ? defaultModel : stored
+        }
+        nonmutating set {
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespaces), forKey: modelDefaultsKey)
+        }
+    }
+
+    var apiKey: String? {
+        guard let key = Keychain.read(keychainAccount), !key.isEmpty else { return nil }
+        return key
+    }
+}
+
+/// The language the AI writes its answer in (the app's own screens stay English).
+enum ScanResultLanguage: String, CaseIterable, Identifiable {
+    case korean, english, japanese, chinese
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .korean: return "한국어"
+        case .english: return "English"
+        case .japanese: return "日本語"
+        case .chinese: return "中文"
+        }
+    }
+
+    private var promptName: String {
+        switch self {
+        case .korean: return "Korean"
+        case .english: return "English"
+        case .japanese: return "Japanese"
+        case .chinese: return "Chinese"
+        }
+    }
+
+    var instruction: String { "Write the text values (food, amount, brand) in \(promptName)." }
+
+    private static let defaultsKey = "scanResultLanguage"
+
+    static func current() -> ScanResultLanguage {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(ScanResultLanguage.init(rawValue:)) ?? .korean
+    }
+
+    func save() { UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey) }
+}
+
+enum AIError: LocalizedError {
+    case noKey
+    case http(Int, String, String)       // status, provider, message
+    case refused(String)
+    case badAnswer(String)
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noKey:
+            return "Add an AI key in Settings › AI Food Recognition first."
+        case .http(401, let p, _), .http(403, let p, _):
+            return "\(p): the API key was not accepted. Check it in Settings › AI Food Recognition."
+        case .http(429, let p, _):
+            return "\(p): too many requests right now. Wait a moment and try again."
+        case .http(let code, let p, let message):
+            return message.isEmpty ? "\(p) returned an error (\(code))." : "\(p): \(message)"
+        case .refused(let p):
+            return "\(p) could not analyse this photo."
+        case .badAnswer(let p):
+            return "\(p)'s answer could not be read. Try again."
+        case .network(let message):
+            return "No connection: \(message)"
+        }
+    }
+}
+
+/// An AI account (the user's own key) that can look at a photo and answer a prompt.
+protocol AIProvider {
+    /// The model's raw text reply.
+    func read(jpeg: Data, prompt: String) async throws -> String
+}
+
+enum AIProviderFactory {
+    static func make(_ type: AIProviderType, apiKey: String) -> AIProvider {
+        switch type {
+        case .claude: return ClaudeProvider(apiKey: apiKey, model: type.model)
+        case .openai:
+            return OpenAICompatibleProvider(type: type, apiKey: apiKey, model: type.model,
+                                            endpoint: URL(string: "https://api.openai.com/v1/chat/completions")!)
+        case .gateway:
+            // The trailing slash matters for this gateway's documented endpoint.
+            return OpenAICompatibleProvider(type: type, apiKey: apiKey, model: type.model,
+                                            endpoint: URL(string: "https://factchat-cloud.mindlogic.ai/v1/gateway/chat/completions/")!)
+        case .gemini: return GeminiProvider(apiKey: apiKey, model: type.model)
+        }
+    }
+}
+
+/// Tries every provider that has a key, in the priority order set in Settings, moving to the
+/// next on any failure — one provider being down or rate-limited does not stop the feature.
+enum AIProviderChain {
+    private static let priorityKey = "aiProviderPriority"
+
+    /// Saved order; providers missing from it (added later) are appended in declaration order.
+    static func priority() -> [AIProviderType] {
+        let stored = (UserDefaults.standard.array(forKey: priorityKey) as? [String] ?? [])
+            .compactMap(AIProviderType.init(rawValue:))
+        return stored + AIProviderType.allCases.filter { !stored.contains($0) }
+    }
+
+    static func savePriority(_ order: [AIProviderType]) {
+        UserDefaults.standard.set(order.map(\.rawValue), forKey: priorityKey)
+    }
+
+    static func candidates() -> [(type: AIProviderType, apiKey: String)] {
+        priority().compactMap { type in type.apiKey.map { (type, $0) } }
+    }
+
+    static func hasAnyConfiguredProvider() -> Bool { !candidates().isEmpty }
+
+    /// Runs `operation` on each provider in turn until one succeeds. `isFallback` is true when
+    /// the answering provider was not the first choice. Throws the last provider's error when
+    /// all fail (the most likely relevant one for a shared failure such as no network).
+    static func run<T>(_ operation: (AIProvider) async throws -> T)
+        async throws -> (result: T, provider: AIProviderType, isFallback: Bool) {
+        let list = candidates()
+        guard !list.isEmpty else { throw AIError.noKey }
+        var lastError: Error = AIError.noKey
+        for (index, candidate) in list.enumerated() {
+            do {
+                let result = try await operation(AIProviderFactory.make(candidate.type, apiKey: candidate.apiKey))
+                return (result, candidate.type, index > 0)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+}
+
+// MARK: - Food analysis
+
+/// Identifies food in a photo with the user's AI provider(s) over plain HTTP APIs (there is
+/// no official Swift SDK). The photo is only sent when the user taps "Analyze with AI".
+enum AIFoodAnalyzer {
+    static let consentKey = "aiPhotoConsent"
+
+    static var hasKey: Bool { AIProviderChain.hasAnyConfiguredProvider() }
+
+    private static var basePrompt: String {
+        """
+        This photo shows a meal, food, or a food package or label. Identify what the person is eating, \
+        for a diet diary.
+        - food: name of the dish or dishes, short, comma separated (for example "김치찌개, 공기밥").
+        - amount: rough portion (for example "1공기", "2조각", "약 300 g").
+        - brand: brand and product name only if a package or label is clearly visible, otherwise empty. \
+        Never invent a brand.
+        - calories_kcal: rough estimate for the whole portion shown, 0 if you cannot tell.
+        If there is no food in the photo, return empty strings and 0.
+        \(ScanResultLanguage.current().instruction)
+        """
+    }
+
+    /// For providers without a schema option: ask for bare JSON.
+    static var jsonPrompt: String {
+        basePrompt + "\nReply with only a JSON object with the keys food, amount, brand, calories_kcal."
+    }
+
+    static var prompt: String { basePrompt }
+
+    static let schema: [String: Any] = [
         "type": "object",
         "properties": [
             "food": ["type": "string"],
@@ -118,64 +298,15 @@ enum AIFoodAnalyzer {
         "additionalProperties": false,
     ]
 
-    /// Sends the JPEG to Claude and returns what it recognised.
-    static func analyze(jpeg: Data) async throws -> AIFood {
-        guard let key = Keychain.read(Keychain.apiKeyAccount), !key.isEmpty else { throw AIError.noKey }
-        do {
-            return try await request(jpeg, key: key, structured: true)
-        } catch AIError.http(let code, _) where code == 400 {
-            // A model that rejects the structured-output option: ask for plain JSON instead.
-            return try await request(jpeg, key: key, structured: false)
+    /// Sends the JPEG to the first provider that answers and returns what it recognised.
+    static func analyze(jpeg: Data) async throws
+        -> (food: AIFood, provider: AIProviderType, isFallback: Bool) {
+        let (food, provider, isFallback) = try await AIProviderChain.run { provider in
+            let text = try await provider.read(jpeg: jpeg, prompt: prompt)
+            guard let food = parse(text) else { throw AIError.badAnswer("The AI") }
+            return food
         }
-    }
-
-    private static func request(_ jpeg: Data, key: String, structured: Bool) async throws -> AIFood {
-        var output: [String: Any] = ["effort": "low"]
-        if structured { output["format"] = ["type": "json_schema", "schema": schema] }
-
-        let text = structured ? prompt : prompt + "\nReply with only a JSON object with the keys food, amount, brand, calories_kcal."
-        let body: [String: Any] = [
-            "model": model,
-            "max_tokens": 4096,
-            "output_config": output,
-            "messages": [[
-                "role": "user",
-                "content": [
-                    ["type": "image",
-                     "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]],
-                    ["type": "text", "text": text],
-                ],
-            ]],
-        ]
-
-        var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 90)
-        request.httpMethod = "POST"
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
-        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await URLSession.shared.data(for: request)
-        } catch {
-            throw AIError.network(error.localizedDescription)
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-
-        guard status == 200 else {
-            let message = ((json?["error"] as? [String: Any])?["message"] as? String) ?? ""
-            throw AIError.http(status, message)
-        }
-        if (json?["stop_reason"] as? String) == "refusal" { throw AIError.refused }
-
-        // The answer is the text block (thinking blocks, if any, are skipped).
-        let blocks = json?["content"] as? [[String: Any]] ?? []
-        guard let answer = blocks.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String,
-              let result = parse(answer) else { throw AIError.badAnswer }
-        return result
+        return (food, provider, isFallback)
     }
 
     /// Reads the JSON object out of the answer (also when it is wrapped in text or code fences).
@@ -189,5 +320,145 @@ enum AIFoodAnalyzer {
         func str(_ k: String) -> String { (o[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         let kcal = (o["calories_kcal"] as? Int) ?? Int((o["calories_kcal"] as? Double) ?? 0)
         return AIFood(food: str("food"), amount: str("amount"), brand: str("brand"), kcal: max(kcal, 0))
+    }
+}
+
+// MARK: - HTTP
+
+private func perform(_ request: URLRequest, provider: AIProviderType)
+    async throws -> [String: Any] {
+    let data: Data
+    let response: URLResponse
+    do {
+        (data, response) = try await URLSession.shared.data(for: request)
+    } catch {
+        throw AIError.network(error.localizedDescription)
+    }
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    guard (200..<300).contains(status) else {
+        var message = ""
+        if let error = json?["error"] as? [String: Any] { message = (error["message"] as? String) ?? "" }
+        else if let error = json?["error"] as? String { message = error }
+        throw AIError.http(status, provider.shortName, message)
+    }
+    guard let json else { throw AIError.badAnswer(provider.shortName) }
+    return json
+}
+
+// MARK: Claude (Anthropic Messages API)
+
+struct ClaudeProvider: AIProvider {
+    let apiKey: String
+    let model: String
+
+    func read(jpeg: Data, prompt: String) async throws -> String {
+        do {
+            return try await call(jpeg, structured: true)
+        } catch AIError.http(let code, _, _) where code == 400 {
+            // A model that rejects the structured-output option: ask for plain JSON instead.
+            return try await call(jpeg, structured: false)
+        }
+    }
+
+    private func call(_ jpeg: Data, structured: Bool) async throws -> String {
+        var output: [String: Any] = ["effort": "low"]
+        if structured { output["format"] = ["type": "json_schema", "schema": AIFoodAnalyzer.schema] }
+        let body: [String: Any] = [
+            "model": model,
+            "max_tokens": 4096,
+            "output_config": output,
+            "messages": [[
+                "role": "user",
+                "content": [
+                    ["type": "image",
+                     "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]],
+                    ["type": "text", "text": structured ? AIFoodAnalyzer.prompt : AIFoodAnalyzer.jsonPrompt],
+                ],
+            ]],
+        ]
+        var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 90)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let json = try await perform(request, provider: .claude)
+        if (json["stop_reason"] as? String) == "refusal" { throw AIError.refused("Claude") }
+        // The answer is the text block (thinking blocks, if any, are skipped).
+        let blocks = json["content"] as? [[String: Any]] ?? []
+        guard let text = blocks.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String else {
+            throw AIError.badAnswer("Claude")
+        }
+        return text
+    }
+}
+
+// MARK: OpenAI and the factchat gateway (OpenAI-compatible chat completions)
+
+struct OpenAICompatibleProvider: AIProvider {
+    let type: AIProviderType
+    let apiKey: String
+    let model: String
+    let endpoint: URL
+
+    func read(jpeg: Data, prompt: String) async throws -> String {
+        let body: [String: Any] = [
+            "model": model,
+            "messages": [[
+                "role": "user",
+                "content": [
+                    ["type": "text", "text": AIFoodAnalyzer.jsonPrompt],
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())"]],
+                ],
+            ]],
+        ]
+        var request = URLRequest(url: endpoint, timeoutInterval: 90)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let json = try await perform(request, provider: type)
+        guard let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let text = message["content"] as? String else { throw AIError.badAnswer(type.shortName) }
+        return text
+    }
+}
+
+// MARK: Gemini (Google Generative Language API)
+
+struct GeminiProvider: AIProvider {
+    let apiKey: String
+    let model: String
+
+    func read(jpeg: Data, prompt: String) async throws -> String {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
+            throw AIError.network("invalid model name")
+        }
+        let body: [String: Any] = [
+            "contents": [[
+                "role": "user",
+                "parts": [
+                    ["text": AIFoodAnalyzer.jsonPrompt],
+                    ["inline_data": ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]],
+                ],
+            ]],
+        ]
+        var request = URLRequest(url: url, timeoutInterval: 90)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")   // header, not the URL
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let json = try await perform(request, provider: .gemini)
+        guard let candidates = json["candidates"] as? [[String: Any]],
+              let content = candidates.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else { throw AIError.badAnswer("Gemini") }
+        let text = parts.compactMap { $0["text"] as? String }.joined()
+        guard !text.isEmpty else { throw AIError.badAnswer("Gemini") }
+        return text
     }
 }
