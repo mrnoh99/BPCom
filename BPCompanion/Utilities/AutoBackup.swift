@@ -26,8 +26,8 @@ enum AutoBackup {
 
     /// Writes a safety backup; failures are ignored (it is a convenience, never a blocker).
     @MainActor
-    static func save(context: ModelContext, reason: String) {
-        guard let folder, let made = try? Backup.make(context: context) else { return }
+    static func save(context: ModelContext, reason: String, includePhotos: Bool = true) {
+        guard let folder, let made = try? Backup.make(context: context, includePhotos: includePhotos) else { return }
         // Nothing worth keeping yet.
         guard made.readings + made.body + made.meals > 0 else { return }
         let name = "Auto-\(stamp.string(from: .now))-\(reason).json"
@@ -41,7 +41,8 @@ enum AutoBackup {
         let last = UserDefaults.standard.object(forKey: lastDailyKey) as? Date ?? .distantPast
         guard !Calendar.current.isDateInToday(last) else { return }
         UserDefaults.standard.set(Date.now, forKey: lastDailyKey)
-        save(context: context, reason: "daily")
+        // Without meal photos: twelve copies of every photo would fill the device.
+        save(context: context, reason: "daily", includePhotos: false)
     }
 
     /// Newest first.

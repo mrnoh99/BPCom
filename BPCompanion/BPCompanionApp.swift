@@ -64,7 +64,11 @@ struct BPCompanionApp: App {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 sync.refreshAccount()
-                AutoBackup.dailyIfNeeded(context: container.mainContext)
+                // A few seconds after launch, so the safety copy never delays the first screen.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(5))
+                    AutoBackup.dailyIfNeeded(context: container.mainContext)
+                }
             }
         }
     }
