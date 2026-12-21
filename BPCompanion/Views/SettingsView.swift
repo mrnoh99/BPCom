@@ -35,6 +35,7 @@ struct SettingsView: View {
     @State private var healthResult: String?
     @State private var aiResult: String?
     @State private var showDietExport = false
+    @State private var showReport = false
     @State private var sourcesExpanded = false
     @ObservedObject private var bodyStore = BodyStore.shared
 
@@ -83,6 +84,12 @@ struct SettingsView: View {
                         Task { await prepareExport() }
                     } label: {
                         Label("Export All Data (CSV)", systemImage: "square.and.arrow.up")
+                    }
+
+                    Button {
+                        showReport = true
+                    } label: {
+                        Label("Export Health Report (PDF)", systemImage: "doc.richtext")
                     }
 
                     Button {
@@ -294,6 +301,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .orangeNavigationBar()
             .sheet(isPresented: $showDietExport) { DietExportView() }
+            .sheet(isPresented: $showReport) { DoctorReportView() }
             .fileExporter(isPresented: $showExporter,
                           document: exportDoc,
                           contentType: exportDoc?.contentType ?? .json,

@@ -20,6 +20,8 @@ struct DietView: View {
     @State private var exerciseTypeText = ""
     @State private var exerciseMinutesText = ""
     @State private var notesText = ""
+    @State private var kcalGoalText = ""
+    @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
 
     private var cal: Calendar { .current }
     private var isToday: Bool { cal.isDateInToday(day) }
@@ -28,7 +30,7 @@ struct DietView: View {
         allMeals.filter { cal.isDate($0.date, inSameDayAs: day) }
     }
 
-    private var totalKcal: Int { meals.reduce(0) { $0 + ($1.kcal ?? 0) } }
+    private var totalKcal: Int { DietMath.totalKcal(meals) }
 
     private var record: DietDay? {
         allDays.first { cal.isDate($0.day, inSameDayAs: day) }
@@ -51,6 +53,8 @@ struct DietView: View {
                     Theme.separator.frame(height: 4)
 
                     notesSection
+
+                    kcalGoalSection
 
                     goalSection
                 }
@@ -170,20 +174,26 @@ struct DietView: View {
                     .padding(.bottom, 16)
             } else {
                 VStack(spacing: 1) {
-                    if totalKcal > 0 {
-                        HStack {
-                            Text("Total").foregroundStyle(Theme.label)
-                            Spacer()
-                            Text("\(totalKcal) kcal").fontWeight(.semibold).foregroundStyle(Theme.orangeLight)
-                        }
-                        .font(.subheadline)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Theme.cellHeader)
+                    if totalKcal > 0 || kcalGoal > 0 {
+                        totalRow
                     }
                     ForEach(meals) { m in
                         HStack(spacing: 0) {
                             Button { editing = m } label: { mealRow(m) }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button { copyMeal(m, toToday: true) } label: {
+                                        Label("Copy to Today", systemImage: "doc.on.doc")
+                                    }
+                                    if !isToday {
+                                        Button { copyMeal(m, toToday: false) } label: {
+                                            Label("Copy to This Day", systemImage: "doc.on.doc.fill")
+                                        }
+                                    }
+                                    Button(role: .destructive) { deleting = m } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
                             Button { deleting = m } label: {
                                 Image(systemName: "trash")
                                     .foregroundStyle(Theme.high)
@@ -199,6 +209,33 @@ struct DietView: View {
                 .background(Theme.gridLine)
             }
         }
+    }
+
+    private var totalRow: some View {
+        HStack {
+            Text("Total").foregroundStyle(Theme.label)
+            Spacer()
+            if kcalGoal > 0 {
+                let left = kcalGoal - totalKcal
+                Text("\(totalKcal) / \(kcalGoal) kcal").fontWeight(.semibold).foregroundStyle(Theme.orangeLight)
+                Text(left >= 0 ? "· \(left) left" : "· \(-left) over")
+                    .foregroundStyle(left >= 0 ? Theme.normal : Theme.high)
+            } else {
+                Text("\(totalKcal) kcal").fontWeight(.semibold).foregroundStyle(Theme.orangeLight)
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Theme.cellHeader)
+    }
+
+    private func copyMeal(_ m: MealEntry, toToday: Bool) {
+        let target = toToday ? Date.now : (cal.date(bySettingHour: cal.component(.hour, from: m.date),
+                                                    minute: cal.component(.minute, from: m.date),
+                                                    second: 0, of: day) ?? day)
+        context.insert(MealEntry(date: target, place: m.place, food: m.food, amount: m.amount,
+                                 hunger: m.hunger, kcal: m.kcal, photo: m.photo))
+        try? context.save()
     }
 
     private func mealRow(_ m: MealEntry) -> some View {
@@ -302,6 +339,27 @@ struct DietView: View {
         }
     }
 
+    // MARK: Calorie goal
+
+    private var kcalGoalSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Theme.separator.frame(height: 4)
+            SectionTitle("DAILY CALORIE GOAL")
+            HStack {
+                TextField("Off", text: $kcalGoalText)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                Text("kcal / day").foregroundStyle(Theme.secondaryText)
+            }
+            .padding(12)
+            .background(Theme.cell)
+            .onChange(of: kcalGoalText) { _, v in
+                let n = Int(v.filter(\.isNumber)) ?? 0
+                if n != kcalGoal { kcalGoal = n }
+            }
+        }
+    }
+
     // MARK: Weight goal
 
     /// Standard weight = (height cm − 100) × 0.9. If that is more than 10 % below the current
@@ -365,6 +423,7 @@ struct DietView: View {
         exerciseTypeText = record?.exerciseType ?? ""
         exerciseMinutesText = record?.exerciseMinutes.map(String.init) ?? ""
         notesText = record?.notes ?? ""
+        kcalGoalText = kcalGoal > 0 ? String(kcalGoal) : ""
     }
 }
 
@@ -382,6 +441,7 @@ struct MealEntryView: View {
     @State private var amount: String
     @State private var hunger: Int
     @State private var kcalText: String
+    @Query(sort: \MealEntry.date, order: .reverse) private var history: [MealEntry]
     @State private var confirmDelete = false
 
     // Photo: take or choose one, then read it (food kind, label text, barcode).
@@ -435,7 +495,15 @@ struct MealEntryView: View {
                         TextField("Calories", text: $kcalText).keyboardType(.numberPad)
                         Text("kcal").foregroundStyle(.secondary)
                     }
+                    if kcalText.isEmpty, let k = DietMath.lastKcal(for: food, in: history.filter { $0.id != editing?.id }) {
+                        Button { kcalText = String(k) } label: {
+                            Label("Same as last time: \(k) kcal", systemImage: "clock.arrow.circlepath")
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
+                if editing == nil { recentSection }
                 photoSection
                 if let aiResult { aiSuggestionSection(aiResult) }
                 if let scan, !scanning { suggestionSection(scan) }
@@ -484,6 +552,28 @@ struct MealEntryView: View {
                     await use(image)
                 }
                 pickerItem = nil
+            }
+        }
+    }
+
+    // MARK: Recent foods
+
+    /// Foods eaten before, newest first: one tap fills food, amount and calories.
+    @ViewBuilder
+    private var recentSection: some View {
+        let recent = DietMath.recentFoods(history, limit: 10)
+        if !recent.isEmpty {
+            Section("Recent — tap to fill") {
+                FlowLayout(spacing: 8) {
+                    ForEach(recent, id: \.id) { m in
+                        chip(m.food, "clock.arrow.circlepath") {
+                            food = m.food
+                            amount = m.amount
+                            kcalText = m.kcal.map(String.init) ?? ""
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
             }
         }
     }

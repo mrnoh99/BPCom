@@ -73,5 +73,7 @@ enum SettingsKey {
     static let healthReadBody = "healthReadBody"
     static let aiModel = "aiModel"
     static let ownerName = "ownerName"
+    /// Daily calorie goal in kcal, 0 = off.
+    static let dailyKcalGoal = "dailyKcalGoal"
     static let defaultOwnerName = "Jaisung NOH"
 }

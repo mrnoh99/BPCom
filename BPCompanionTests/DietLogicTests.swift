@@ -1,0 +1,70 @@
+import XCTest
+@testable import BPCompanion
+
+/// Unit tests for the diet logic and the CSV export. To run them, add a "Unit Testing Bundle"
+/// target named BPCompanionTests in Xcode (File › New › Target…), put this file in it and press ⌘U.
+final class DietLogicTests: XCTestCase {
+    private let cal = Calendar.current
+
+    private func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date {
+        cal.date(from: DateComponents(year: y, month: m, day: d, hour: h))!
+    }
+
+    func testTotalKcalIgnoresMealsWithoutCalories() {
+        let meals = [MealEntry(date: date(2026, 1, 1), food: "A", kcal: 300),
+                     MealEntry(date: date(2026, 1, 1), food: "B"),
+                     MealEntry(date: date(2026, 1, 1), food: "C", kcal: 200)]
+        XCTAssertEqual(DietMath.totalKcal(meals), 500)
+    }
+
+    func testRemainingAgainstGoal() {
+        XCTAssertEqual(DietMath.remaining(goal: 1800, total: 1500), 300)
+        XCTAssertEqual(DietMath.remaining(goal: 1800, total: 2000), -200)
+        XCTAssertNil(DietMath.remaining(goal: 0, total: 500))
+    }
+
+    func testDailyKcalSkipsDaysWithoutCalories() {
+        let meals = [MealEntry(date: date(2026, 1, 1, 8), food: "A", kcal: 300),
+                     MealEntry(date: date(2026, 1, 1, 19), food: "B", kcal: 700),
+                     MealEntry(date: date(2026, 1, 2), food: "C")]
+        let daily = DietMath.dailyKcal(meals)
+        XCTAssertEqual(daily.count, 1)
+        XCTAssertEqual(daily.first?.kcal, 1000)
+    }
+
+    func testRecentFoodsAreDistinctAndNewestFirst() {
+        let meals = [MealEntry(date: date(2026, 1, 3), food: "Rice"),
+                     MealEntry(date: date(2026, 1, 2), food: "rice"),
+                     MealEntry(date: date(2026, 1, 1), food: "Soup")]
+        let recent = DietMath.recentFoods(meals, limit: 10)
+        XCTAssertEqual(recent.map(\.food), ["Rice", "Soup"])
+        XCTAssertEqual(DietMath.recentFoods(meals, limit: 1).count, 1)
+    }
+
+    func testLastKcalForSameFood() {
+        let meals = [MealEntry(date: date(2026, 1, 3), food: "Rice"),                  // no calories: skipped
+                     MealEntry(date: date(2026, 1, 2), food: "rice", kcal: 300),
+                     MealEntry(date: date(2026, 1, 1), food: "Rice", kcal: 250)]
+        XCTAssertEqual(DietMath.lastKcal(for: " RICE ", in: meals), 300)
+        XCTAssertNil(DietMath.lastKcal(for: "Soup", in: meals))
+        XCTAssertNil(DietMath.lastKcal(for: "", in: meals))
+    }
+
+    func testDietCSVRespectsDateRangeAndHasCaloriesColumn() {
+        let meals = [MealEntry(date: date(2026, 1, 1), food: "Before", kcal: 100),
+                     MealEntry(date: date(2026, 1, 5, 23), food: "Inside", kcal: 450),
+                     MealEntry(date: date(2026, 1, 9), food: "After", kcal: 100)]
+        let csv = CSV.exportDiet(meals: meals, days: [], from: date(2026, 1, 5, 0), to: date(2026, 1, 5, 0))
+        XCTAssertEqual(csv.count, 1)
+        XCTAssertTrue(csv.text.contains("Calories (kcal)"))
+        XCTAssertTrue(csv.text.contains("\"Inside\""))
+        XCTAssertTrue(csv.text.contains("\"450\""))
+        XCTAssertFalse(csv.text.contains("Before"))
+        XCTAssertFalse(csv.text.contains("After"))
+    }
+
+    func testDietCSVWithoutRangeIncludesEverything() {
+        let meals = [MealEntry(date: date(2026, 1, 1), food: "A"), MealEntry(date: date(2026, 2, 1), food: "B")]
+        XCTAssertEqual(CSV.exportDiet(meals: meals, days: []).count, 2)
+    }
+}
