@@ -36,6 +36,7 @@ struct SettingsView: View {
     @State private var aiResult: String?
     @State private var showDietExport = false
     @State private var showReport = false
+    @State private var safetyBackups: [URL] = []
     @State private var sourcesExpanded = false
     @ObservedObject private var bodyStore = BodyStore.shared
 
@@ -69,6 +70,13 @@ struct SettingsView: View {
                                     Button(url.deletingPathExtension().lastPathComponent) {
                                         Task { await restoreFromCloud(url) }
                                     }
+                                }
+                            }
+                        }
+                        if !safetyBackups.isEmpty {
+                            Section("Safety backups (this device)") {
+                                ForEach(safetyBackups.prefix(10), id: \.self) { url in
+                                    Button(AutoBackup.label(url)) { restoreBackup(url) }
                                 }
                             }
                         }
@@ -121,6 +129,8 @@ struct SettingsView: View {
                                             isPresented: $confirmDeleteImported, titleVisibility: .visible) {
                             Button("Delete", role: .destructive) {
                                 Task {
+                                    AutoBackup.save(context: context, reason: "before-delete-imported")
+                                    safetyBackups = AutoBackup.list()
                                     await bodyStore.deleteImported()
                                     showDataResult("Deleted the imported YUNMAI data.")
                                 }
@@ -325,7 +335,7 @@ struct SettingsView: View {
                 case .failure(let error): showDataResult("Import failed: \(error.localizedDescription)", error: true)
                 }
             }
-            .task { cloudBackups = await BackupFolder.list() }
+            .task { cloudBackups = await BackupFolder.list(); safetyBackups = AutoBackup.list() }
             // Result messages appear after an action and are gone when Settings is opened again.
             .onDisappear {
                 dataInfoExpanded = false
@@ -432,6 +442,8 @@ struct SettingsView: View {
     }()
 
     private func restoreBackup(_ url: URL) {
+        AutoBackup.save(context: context, reason: "before-restore")
+        defer { safetyBackups = AutoBackup.list() }
         do {
             showDataResult(try Backup.restore(from: url, into: context))
             Task { await bodyStore.refresh() }

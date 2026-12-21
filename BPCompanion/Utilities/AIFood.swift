@@ -43,8 +43,14 @@ struct AIFood {
     var brand: String
     /// Rough estimate for the portion shown, 0 = unknown.
     var kcal: Int
+    /// Rough nutrition for the portion, 0 = unknown: carbohydrate g, protein g, fat g, sodium mg.
+    var carbs = 0
+    var protein = 0
+    var fat = 0
+    var sodium = 0
 
-    var isEmpty: Bool { food.isEmpty && amount.isEmpty && brand.isEmpty && kcal == 0 }
+    var hasNutrition: Bool { carbs > 0 || protein > 0 || fat > 0 || sodium > 0 }
+    var isEmpty: Bool { food.isEmpty && amount.isEmpty && brand.isEmpty && kcal == 0 && !hasNutrition }
 }
 
 // MARK: - Providers (the same set-up as the PlaceCards app: several keys, a priority order)
@@ -205,7 +211,8 @@ enum AIError: LocalizedError {
 /// An AI account (the user's own key) that can look at a photo and answer a prompt.
 protocol AIProvider {
     /// The model's raw text reply.
-    func read(jpeg: Data, prompt: String) async throws -> String
+    /// `jpeg` is nil when only a text description is analysed.
+    func read(jpeg: Data?, prompt: String) async throws -> String
 }
 
 enum AIProviderFactory {
@@ -279,20 +286,36 @@ enum AIFoodAnalyzer {
         """
         This photo shows a meal, food, or a food package or label. Identify what the person is eating, \
         for a diet diary.
-        - food: name of the dish or dishes, short, comma separated (for example "김치찌개, 공기밥").
-        - amount: rough portion (for example "1공기", "2조각", "약 300 g").
-        - brand: brand and product name only if a package or label is clearly visible, otherwise empty. \
-        Never invent a brand.
-        - calories_kcal: rough estimate for the whole portion shown, 0 if you cannot tell.
+        \(fields)
         If there is no food in the photo, return empty strings and 0.
         \(ScanResultLanguage.current().instruction)
         """
     }
 
-    /// For providers without a schema option: ask for bare JSON.
-    static var jsonPrompt: String {
-        basePrompt + "\nReply with only a JSON object with the keys food, amount, brand, calories_kcal."
+    private static var fields: String {
+        """
+        - food: name of the dish or dishes, short, comma separated (for example "김치찌개, 공기밥").
+        - amount: rough portion (for example "1공기", "2조각", "약 300 g").
+        - brand: brand and product name only if a package or label is clearly visible or mentioned, \
+        otherwise empty. Never invent a brand.
+        - calories_kcal: rough estimate for the whole portion, 0 if you cannot tell.
+        - carbs_g, protein_g, fat_g: rough grams for the whole portion; sodium_mg: rough milligrams of \
+        sodium (not salt) for the whole portion. 0 if you cannot tell.
+        """
     }
+
+    /// For a meal described in words (typed or spoken).
+    static func textPrompt(_ description: String) -> String {
+        """
+        A person described what they ate for a diet diary (it may be dictated, so expect small \
+        recognition errors): "\(description)".
+        Work out the dishes and estimate the portion, calories and nutrition for the whole meal.
+        \(fields)
+        \(ScanResultLanguage.current().instruction)
+        """
+    }
+
+    static let jsonSuffix = "\nReply with only a JSON object with the keys food, amount, brand, calories_kcal, carbs_g, protein_g, fat_g, sodium_mg."
 
     static var prompt: String { basePrompt }
 
@@ -303,13 +326,28 @@ enum AIFoodAnalyzer {
             "amount": ["type": "string"],
             "brand": ["type": "string"],
             "calories_kcal": ["type": "integer"],
+            "carbs_g": ["type": "integer"],
+            "protein_g": ["type": "integer"],
+            "fat_g": ["type": "integer"],
+            "sodium_mg": ["type": "integer"],
         ],
-        "required": ["food", "amount", "brand", "calories_kcal"],
+        "required": ["food", "amount", "brand", "calories_kcal", "carbs_g", "protein_g", "fat_g", "sodium_mg"],
         "additionalProperties": false,
     ]
 
     /// Sends the JPEG to the first provider that answers and returns what it recognised.
     static func analyze(jpeg: Data) async throws
+        -> (food: AIFood, provider: AIProviderType, isFallback: Bool) {
+        try await run(jpeg: jpeg, prompt: prompt)
+    }
+
+    /// Same for a description in words (no photo is sent).
+    static func analyze(description: String) async throws
+        -> (food: AIFood, provider: AIProviderType, isFallback: Bool) {
+        try await run(jpeg: nil, prompt: textPrompt(description))
+    }
+
+    private static func run(jpeg: Data?, prompt: String) async throws
         -> (food: AIFood, provider: AIProviderType, isFallback: Bool) {
         let (food, provider, isFallback) = try await AIProviderChain.run { provider in
             let text = try await provider.read(jpeg: jpeg, prompt: prompt)
@@ -328,8 +366,11 @@ enum AIFoodAnalyzer {
         guard let data = s.data(using: .utf8),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         func str(_ k: String) -> String { (o[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        let kcal = (o["calories_kcal"] as? Int) ?? Int((o["calories_kcal"] as? Double) ?? 0)
-        return AIFood(food: str("food"), amount: str("amount"), brand: str("brand"), kcal: max(kcal, 0))
+        func num(_ k: String) -> Int {
+            max((o[k] as? Int) ?? Int((o[k] as? Double) ?? 0), 0)
+        }
+        return AIFood(food: str("food"), amount: str("amount"), brand: str("brand"), kcal: num("calories_kcal"),
+                      carbs: num("carbs_g"), protein: num("protein_g"), fat: num("fat_g"), sodium: num("sodium_mg"))
     }
 }
 
@@ -362,16 +403,22 @@ struct ClaudeProvider: AIProvider {
     let apiKey: String
     let model: String
 
-    func read(jpeg: Data, prompt: String) async throws -> String {
+    func read(jpeg: Data?, prompt: String) async throws -> String {
         do {
-            return try await call(jpeg, structured: true)
+            return try await call(jpeg, prompt: prompt, structured: true)
         } catch AIError.http(let code, _, _) where code == 400 {
             // A model that rejects the structured-output option: ask for plain JSON instead.
-            return try await call(jpeg, structured: false)
+            return try await call(jpeg, prompt: prompt, structured: false)
         }
     }
 
-    private func call(_ jpeg: Data, structured: Bool) async throws -> String {
+    private func call(_ jpeg: Data?, prompt: String, structured: Bool) async throws -> String {
+        var content: [[String: Any]] = []
+        if let jpeg {
+            content.append(["type": "image",
+                            "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
+        }
+        content.append(["type": "text", "text": structured ? prompt : prompt + AIFoodAnalyzer.jsonSuffix])
         var output: [String: Any] = ["effort": "low"]
         if structured { output["format"] = ["type": "json_schema", "schema": AIFoodAnalyzer.schema] }
         let body: [String: Any] = [
@@ -380,11 +427,7 @@ struct ClaudeProvider: AIProvider {
             "output_config": output,
             "messages": [[
                 "role": "user",
-                "content": [
-                    ["type": "image",
-                     "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]],
-                    ["type": "text", "text": structured ? AIFoodAnalyzer.prompt : AIFoodAnalyzer.jsonPrompt],
-                ],
+                "content": content,
             ]],
         ]
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 90)
@@ -413,16 +456,14 @@ struct OpenAICompatibleProvider: AIProvider {
     let model: String
     let endpoint: URL
 
-    func read(jpeg: Data, prompt: String) async throws -> String {
+    func read(jpeg: Data?, prompt: String) async throws -> String {
+        var content: [[String: Any]] = [["type": "text", "text": prompt + AIFoodAnalyzer.jsonSuffix]]
+        if let jpeg {
+            content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())"]])
+        }
         let body: [String: Any] = [
             "model": model,
-            "messages": [[
-                "role": "user",
-                "content": [
-                    ["type": "text", "text": AIFoodAnalyzer.jsonPrompt],
-                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())"]],
-                ],
-            ]],
+            "messages": [["role": "user", "content": content]],
         ]
         var request = URLRequest(url: endpoint, timeoutInterval: 90)
         request.httpMethod = "POST"
@@ -444,19 +485,15 @@ struct GeminiProvider: AIProvider {
     let apiKey: String
     let model: String
 
-    func read(jpeg: Data, prompt: String) async throws -> String {
+    func read(jpeg: Data?, prompt: String) async throws -> String {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw AIError.network("invalid model name")
         }
-        let body: [String: Any] = [
-            "contents": [[
-                "role": "user",
-                "parts": [
-                    ["text": AIFoodAnalyzer.jsonPrompt],
-                    ["inline_data": ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]],
-                ],
-            ]],
-        ]
+        var parts: [[String: Any]] = [["text": prompt + AIFoodAnalyzer.jsonSuffix]]
+        if let jpeg {
+            parts.append(["inline_data": ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
+        }
+        let body: [String: Any] = ["contents": [["role": "user", "parts": parts]]]
         var request = URLRequest(url: url, timeoutInterval: 90)
         request.httpMethod = "POST"
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")   // header, not the URL

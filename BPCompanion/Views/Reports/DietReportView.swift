@@ -8,6 +8,7 @@ import Charts
 struct DietReportView: View {
     @Query(sort: \MealEntry.date) private var allMeals: [MealEntry]
     @Query private var allDays: [DietDay]
+    @Query(sort: \Reading.date) private var allReadings: [Reading]
     @ObservedObject private var body_ = BodyStore.shared
     @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
     @Binding var period: ReportPeriod
@@ -200,6 +201,56 @@ struct DietReportView: View {
             }
             SectionTitle("CALORIES & WEIGHT")
             kcalWeightChart
+            SectionTitle("NUTRITION (DAILY AVERAGE)")
+            nutritionSection
+        }
+    }
+
+    private static let sodiumLimit = 2000   // mg per day (WHO advises under 2,000 mg sodium)
+
+    @ViewBuilder
+    private var nutritionSection: some View {
+        let carbs = DietMath.daily(meals, \.carbsG)
+        let protein = DietMath.daily(meals, \.proteinG)
+        let fat = DietMath.daily(meals, \.fatG)
+        let sodium = DietMath.daily(meals, \.sodiumMg)
+        if carbs.isEmpty && protein.isEmpty && fat.isEmpty && sodium.isEmpty {
+            Text("No nutrition recorded in this period.\nOpen Nutrition when adding a meal, or let the AI estimate it.")
+                .font(.footnote).multilineTextAlignment(.center)
+                .foregroundStyle(Theme.secondaryText).frame(maxWidth: .infinity, minHeight: 80)
+        } else {
+            func avg(_ a: [(day: Date, value: Int)]) -> String {
+                a.isEmpty ? "–" : String(a.reduce(0) { $0 + $1.value } / a.count)
+            }
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                tile("Carbohydrate", avg(carbs), "g / day", Theme.orangeLight)
+                tile("Protein", avg(protein), "g / day", Theme.low)
+                tile("Fat", avg(fat), "g / day", Theme.elevated)
+                tile("Sodium", avg(sodium), "mg / day", Theme.high)
+            }
+            .padding(.horizontal, 12)
+            if !sodium.isEmpty {
+                Chart {
+                    ForEach(sodium, id: \.day) { d in
+                        BarMark(x: .value("Date", d.day, unit: .day), y: .value("mg", d.value))
+                            .foregroundStyle(d.value > Self.sodiumLimit ? Theme.high : Theme.low)
+                    }
+                    RuleMark(y: .value("Limit", Self.sodiumLimit))
+                        .foregroundStyle(Theme.elevated)
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                        .annotation(position: .top, alignment: .leading) {
+                            Text("2,000 mg").font(.caption2).foregroundStyle(Theme.elevated)
+                        }
+                }
+                .chartXScale(domain: period.from...period.end)
+                .chartXAxis { dateAxis }
+                .chartYAxis { valueAxis }
+                .frame(height: 180)
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                Text("Daily sodium (red = over 2,000 mg, the usual advice for adults).")
+                    .font(.caption).foregroundStyle(Theme.secondaryText).padding(.bottom, 8)
+            }
         }
     }
 
@@ -447,6 +498,8 @@ struct DietReportView: View {
                                text: "Exercise days: about \(a) kcal. Other days: about \(b) kcal."))
         }
 
+        out.append(contentsOf: bloodPressureInsights())
+
         // Most logged foods and places
         let foods = meals.flatMap { $0.food.components(separatedBy: CharacterSet(charactersIn: ",·")) }
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -461,6 +514,48 @@ struct DietReportView: View {
                                text: "Where you eat: " + topPlaces.map { "\($0.0) ×\($0.1)" }.joined(separator: ", ") + "."))
         }
         return out
+    }
+
+    /// Daily average systolic pressure set against the day's sodium and calories. An association
+    /// in your own records, not proof of cause.
+    private func bloodPressureInsights() -> [Insight] {
+        var out: [Insight] = []
+        let byDay = Dictionary(grouping: allReadings.filter { period.contains($0.date) }) { cal.startOfDay(for: $0.date) }
+        let systolic = byDay.mapValues { Double($0.reduce(0) { $0 + $1.systolic }) / Double($0.count) }
+        guard systolic.count >= 3 else { return out }
+
+        func compare(_ daily: [(day: Date, value: Int)], threshold: Int, label: String, unit: String, symbol: String) {
+            let pairs = daily.compactMap { d in systolic[d.day].map { (d.value, $0) } }
+            let high = pairs.filter { $0.0 > threshold }.map(\.1)
+            let other = pairs.filter { $0.0 <= threshold }.map(\.1)
+            guard high.count >= 2, other.count >= 2 else { return }
+            let a = high.reduce(0, +) / Double(high.count)
+            let b = other.reduce(0, +) / Double(other.count)
+            out.append(Insight(symbol: symbol, color: Theme.systolicLine,
+                               text: "On \(high.count) days with \(label) over \(threshold) \(unit) your systolic pressure averaged \(Int(a.rounded())) mmHg, against \(Int(b.rounded())) mmHg on \(other.count) other days."))
+        }
+        compare(DietMath.daily(meals, \.sodiumMg), threshold: Self.sodiumLimit, label: "sodium", unit: "mg", symbol: "drop.triangle")
+        if let avg = avgKcal {
+            compare(kcalDays.map { ($0.date, $0.kcal) }, threshold: Int(avg.rounded()), label: "calories", unit: "kcal", symbol: "heart.text.square")
+        }
+
+        // Correlation between daily sodium and systolic pressure
+        let sodiumPairs = DietMath.daily(meals, \.sodiumMg).compactMap { d in systolic[d.day].map { (Double(d.value), $0) } }
+        if sodiumPairs.count >= 7, let r = Self.correlation(sodiumPairs) {
+            out.append(Insight(symbol: "waveform.path.ecg", color: Theme.systolicLine,
+                               text: String(format: "Sodium and systolic pressure move together with a correlation of %.2f over %d days (−1 to 1; near 0 means no clear link).", r, sodiumPairs.count)))
+        }
+        return out
+    }
+
+    private static func correlation(_ pairs: [(Double, Double)]) -> Double? {
+        let n = Double(pairs.count)
+        let mx = pairs.map(\.0).reduce(0, +) / n, my = pairs.map(\.1).reduce(0, +) / n
+        let sxy = pairs.reduce(0) { $0 + ($1.0 - mx) * ($1.1 - my) }
+        let sxx = pairs.reduce(0) { $0 + ($1.0 - mx) * ($1.0 - mx) }
+        let syy = pairs.reduce(0) { $0 + ($1.1 - my) * ($1.1 - my) }
+        guard sxx > 0, syy > 0 else { return nil }
+        return sxy / (sxx * syy).squareRoot()
     }
 
     private func top(_ items: [String], _ n: Int) -> [(String, Int)] {

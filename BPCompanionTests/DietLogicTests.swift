@@ -67,4 +67,35 @@ final class DietLogicTests: XCTestCase {
         let meals = [MealEntry(date: date(2026, 1, 1), food: "A"), MealEntry(date: date(2026, 2, 1), food: "B")]
         XCTAssertEqual(CSV.exportDiet(meals: meals, days: []).count, 2)
     }
+
+    func testNutrientTotalsAndDaily() {
+        let meals = [MealEntry(date: date(2026, 1, 1, 8), food: "A", sodiumMg: 600),
+                     MealEntry(date: date(2026, 1, 1, 19), food: "B", sodiumMg: 1500),
+                     MealEntry(date: date(2026, 1, 2), food: "C")]
+        XCTAssertEqual(DietMath.total(meals, \.sodiumMg), 2100)
+        XCTAssertNil(DietMath.total([meals[2]], \.sodiumMg))
+        let daily = DietMath.daily(meals, \.sodiumMg)
+        XCTAssertEqual(daily.count, 1)
+        XCTAssertEqual(daily.first?.value, 2100)
+    }
+
+    func testAIAnswerParsingReadsNutrition() {
+        let answer = """
+        Here you go: {"food":"비빔밥","amount":"1그릇","brand":"","calories_kcal":560,
+        "carbs_g":90,"protein_g":18,"fat_g":12,"sodium_mg":1100}
+        """
+        let food = AIFoodAnalyzer.parse(answer)
+        XCTAssertEqual(food?.food, "비빔밥")
+        XCTAssertEqual(food?.kcal, 560)
+        XCTAssertEqual(food?.carbs, 90)
+        XCTAssertEqual(food?.sodium, 1100)
+        XCTAssertNil(AIFoodAnalyzer.parse("no json here"))
+    }
+
+    func testDietCSVHasNutritionColumns() {
+        let meals = [MealEntry(date: date(2026, 1, 1), food: "A", kcal: 300, carbsG: 40, proteinG: 10, fatG: 5, sodiumMg: 700)]
+        let csv = CSV.exportDiet(meals: meals, days: [])
+        XCTAssertTrue(csv.text.contains("Sodium (mg)"))
+        XCTAssertTrue(csv.text.contains("\"700\""))
+    }
 }
