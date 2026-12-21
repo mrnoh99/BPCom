@@ -96,6 +96,7 @@ struct AISettingsSection: View {
                     } label: { Image(systemName: "list.bullet") }
                 }
             }
+            Text(p.costNote).font(.caption).foregroundStyle(Theme.secondaryText)
         }
         .padding(.vertical, 4)
     }

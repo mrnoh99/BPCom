@@ -96,6 +96,16 @@ enum AIProviderType: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Rough cost of reading one photo (about 2,000 tokens in, 150 out) — an estimate only.
+    var costNote: String {
+        switch self {
+        case .claude: return "Estimated cost per photo: Opus 5.5 ≈ $0.01 · Sonnet 5.5 ≈ $0.005 · Haiku 5.5 ≈ $0.0003. Haiku is plenty for most meals."
+        case .openai: return "Estimated cost per photo with gpt-4o: about $0.006. Check OpenAI's current pricing."
+        case .gemini: return "Estimated cost per photo with a Flash model: well under $0.001. Check Google's current pricing."
+        case .gateway: return "Cost depends on the gateway and the model you choose."
+        }
+    }
+
     var keyPlaceholder: String {
         switch self {
         case .claude: return "sk-ant-…"

@@ -9,6 +9,7 @@ struct DietReportView: View {
     @Query(sort: \MealEntry.date) private var allMeals: [MealEntry]
     @Query private var allDays: [DietDay]
     @ObservedObject private var body_ = BodyStore.shared
+    @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
     @Binding var period: ReportPeriod
     @Binding var page: Int
 
@@ -162,6 +163,14 @@ struct DietReportView: View {
                         .annotation(position: .top, alignment: .leading) {
                             Text("avg \(Int(avg.rounded())) kcal").font(.caption2).foregroundStyle(Theme.orangeLight)
                         }
+                    if kcalGoal > 0 {
+                        RuleMark(y: .value("Goal", kcalGoal))
+                            .foregroundStyle(Theme.high)
+                            .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [2, 3]))
+                            .annotation(position: .top, alignment: .trailing) {
+                                Text("goal \(kcalGoal)").font(.caption2).foregroundStyle(Theme.high)
+                            }
+                    }
                 }
                 .chartXScale(domain: period.from...period.end)
                 .chartXAxis { dateAxis }
@@ -176,6 +185,10 @@ struct DietReportView: View {
                     statRow("Highest · \(Fmt.date(hi.date))", "\(hi.kcal) kcal")
                     statRow("Lowest · \(Fmt.date(lo.date))", "\(lo.kcal) kcal")
                     statRow("Total", "\(days.reduce(0) { $0 + $1.kcal }) kcal")
+                    if kcalGoal > 0 {
+                        let within = days.filter { $0.kcal <= kcalGoal }.count
+                        statRow("Days within goal (\(kcalGoal))", "\(within) of \(days.count)")
+                    }
                 }
                 .background(Theme.gridLine)
                 .padding(.top, 8)
@@ -185,6 +198,77 @@ struct DietReportView: View {
                         .font(.caption).foregroundStyle(Theme.secondaryText).padding(8)
                 }
             }
+            SectionTitle("CALORIES & WEIGHT")
+            kcalWeightChart
+        }
+    }
+
+    private struct WeightPoint: Identifiable {
+        let date: Date
+        let value: Double
+        var id: Date { date }
+    }
+
+    private var weightPoints: [WeightPoint] {
+        let samples = (body_.samples[.weight] ?? []).filter { period.contains($0.date) }
+        let groups = Dictionary(grouping: samples) { cal.startOfDay(for: $0.date) }
+        return groups.keys.sorted().map { d in
+            let v = groups[d]!.map(\.value)
+            return WeightPoint(date: d, value: v.reduce(0, +) / Double(v.count))
+        }
+    }
+
+    /// Calorie bars (left axis) with the weight line on top (right axis, scaled into the same
+    /// chart): does weight follow what you eat?
+    @ViewBuilder
+    private var kcalWeightChart: some View {
+        let days = kcalDays
+        let weights = weightPoints
+        if days.isEmpty || weights.count < 2 {
+            Text("Needs calories and at least two weigh-ins in this period.")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+                .frame(maxWidth: .infinity, minHeight: 80)
+        } else {
+            let kmax = Double(max(days.map(\.kcal).max() ?? 1, 1)) * 1.15
+            let values = weights.map(\.value)
+            let wmin = values.min()! - 0.5
+            let wmax = values.max()! + 0.5
+            let unit = BodyStore.Metric.weight.unit
+            Chart {
+                ForEach(days) { d in
+                    BarMark(x: .value("Date", d.date, unit: .day), y: .value("kcal", d.kcal))
+                        .foregroundStyle(Theme.orange.opacity(0.55))
+                }
+                ForEach(weights) { w in
+                    LineMark(x: .value("Date", w.date), y: .value("Weight", (w.value - wmin) / (wmax - wmin) * kmax))
+                        .foregroundStyle(Theme.weightLine)
+                    PointMark(x: .value("Date", w.date), y: .value("Weight", (w.value - wmin) / (wmax - wmin) * kmax))
+                        .foregroundStyle(Theme.weightLine)
+                        .symbolSize(weights.count > 60 ? 10 : 30)
+                }
+            }
+            .chartXScale(domain: period.from...period.end)
+            .chartYScale(domain: 0...kmax)
+            .chartXAxis { dateAxis }
+            .chartYAxis {
+                AxisMarks(position: .leading) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [4, 4])).foregroundStyle(Color.white.opacity(0.3))
+                    AxisValueLabel().foregroundStyle(Theme.orangeLight)
+                }
+                AxisMarks(position: .trailing, values: [0, kmax * 0.25, kmax * 0.5, kmax * 0.75, kmax]) { v in
+                    AxisValueLabel {
+                        if let y = v.as(Double.self) {
+                            Text(String(format: "%.1f", wmin + y / kmax * (wmax - wmin)))
+                                .foregroundStyle(Theme.weightLine)
+                        }
+                    }
+                }
+            }
+            .frame(height: 240)
+            .padding(.horizontal, 10)
+            Text("Bars: calories (left) · Line: weight in \(unit) (right)")
+                .font(.caption).foregroundStyle(Theme.secondaryText).padding(.top, 4)
         }
     }
 
