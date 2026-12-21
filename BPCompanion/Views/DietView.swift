@@ -15,6 +15,8 @@ struct DietView: View {
     @State private var showAdd = false
     @State private var editing: MealEntry?
     @State private var deleting: MealEntry?
+    @State private var lastDeleted: MealSnapshot?
+    @State private var undoTask: Task<Void, Never>?
 
     // Local copies of the day's text so typing never fights the database refresh.
     @State private var exerciseTypeText = ""
@@ -62,6 +64,7 @@ struct DietView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) { if lastDeleted != nil { undoBanner } }
             .background(Theme.background)
             .navigationTitle("Diet")
             .navigationBarTitleDisplayMode(.inline)
@@ -75,15 +78,15 @@ struct DietView: View {
             }
             .orangeNavigationBar()
             .sheet(isPresented: $showAdd) {
-                MealEntryView(day: day, editing: nil, previous: meals.last)
+                MealEntryView(day: day, editing: nil, previous: meals.last, onDelete: nil)
             }
             .sheet(item: $editing) { m in
-                MealEntryView(day: day, editing: m, previous: nil)
+                MealEntryView(day: day, editing: m, previous: nil, onDelete: deleteMeal)
             }
             .confirmationDialog("Delete this meal?", isPresented: Binding(
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let m = deleting { context.delete(m); try? context.save() }
+                    if let m = deleting { deleteMeal(m) }
                     deleting = nil
                 }
             }
@@ -190,6 +193,9 @@ struct DietView: View {
                                             Label("Copy to This Day", systemImage: "doc.on.doc.fill")
                                         }
                                     }
+                                    Button { addFavorite(m) } label: {
+                                        Label("Add to Favorites", systemImage: "star")
+                                    }
                                     Button(role: .destructive) { deleting = m } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
@@ -234,8 +240,75 @@ struct DietView: View {
                                                     minute: cal.component(.minute, from: m.date),
                                                     second: 0, of: day) ?? day)
         context.insert(MealEntry(date: target, place: m.place, food: m.food, amount: m.amount,
-                                 hunger: m.hunger, kcal: m.kcal, photo: m.photo))
+                                 hunger: m.hunger, kcal: m.kcal, carbsG: m.carbsG, proteinG: m.proteinG,
+                                 fatG: m.fatG, sodiumMg: m.sodiumMg, photo: m.photo))
         try? context.save()
+    }
+
+    private func addFavorite(_ m: MealEntry) {
+        let key = m.food.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !key.isEmpty else { return }
+        let existing = (try? context.fetch(FetchDescriptor<FavoriteMeal>())) ?? []
+        guard !existing.contains(where: { $0.food.lowercased() == key }) else { return }
+        context.insert(FavoriteMeal(food: m.food, amount: m.amount, place: m.place, kcal: m.kcal,
+                                    carbsG: m.carbsG, proteinG: m.proteinG, fatG: m.fatG, sodiumMg: m.sodiumMg))
+        try? context.save()
+    }
+
+    /// Everything needed to bring a deleted meal back.
+    struct MealSnapshot {
+        let date: Date
+        let place, food, amount: String
+        let hunger: Int
+        let kcal, carbsG, proteinG, fatG, sodiumMg: Int?
+        let photo: Data?
+        let id: UUID
+
+        init(_ m: MealEntry) {
+            date = m.date; place = m.place; food = m.food; amount = m.amount; hunger = m.hunger
+            kcal = m.kcal; carbsG = m.carbsG; proteinG = m.proteinG; fatG = m.fatG; sodiumMg = m.sodiumMg
+            photo = m.photo; id = m.id
+        }
+
+        func makeMeal() -> MealEntry {
+            let m = MealEntry(date: date, place: place, food: food, amount: amount, hunger: hunger, kcal: kcal,
+                              carbsG: carbsG, proteinG: proteinG, fatG: fatG, sodiumMg: sodiumMg, photo: photo)
+            m.id = id
+            return m
+        }
+    }
+
+    /// Deletes a meal and offers Undo for a few seconds.
+    private func deleteMeal(_ m: MealEntry) {
+        let snapshot = MealSnapshot(m)
+        context.delete(m)
+        try? context.save()
+        withAnimation { lastDeleted = snapshot }
+        undoTask?.cancel()
+        undoTask = Task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { withAnimation { lastDeleted = nil } }
+        }
+    }
+
+    private func undoDelete() {
+        guard let snapshot = lastDeleted else { return }
+        context.insert(snapshot.makeMeal())
+        try? context.save()
+        undoTask?.cancel()
+        withAnimation { lastDeleted = nil }
+    }
+
+    private var undoBanner: some View {
+        HStack {
+            Text("Meal deleted").foregroundStyle(.white)
+            Spacer()
+            Button("Undo") { undoDelete() }.fontWeight(.semibold).foregroundStyle(Theme.orangeLight)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Color.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16).padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private func mealRow(_ m: MealEntry) -> some View {
@@ -258,7 +331,7 @@ struct DietView: View {
                 Text(m.food)
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                let detail = [m.amount, m.kcal.map { "\($0) kcal" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                let detail = [m.amount, m.kcal.map { "\($0) kcal" } ?? "", m.sodiumMg.map { "Na \($0) mg" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(Theme.secondaryText)
                 }
@@ -441,7 +514,16 @@ struct MealEntryView: View {
     @State private var amount: String
     @State private var hunger: Int
     @State private var kcalText: String
+    @State private var carbsText: String
+    @State private var proteinText: String
+    @State private var fatText: String
+    @State private var sodiumText: String
     @Query(sort: \MealEntry.date, order: .reverse) private var history: [MealEntry]
+    @Query(sort: \FavoriteMeal.created) private var favorites: [FavoriteMeal]
+    @StateObject private var voice = VoiceDictation()
+    @State private var foodBeforeVoice = ""
+    @State private var aiFromText = false
+    private let onDelete: ((MealEntry) -> Void)?
     @State private var confirmDelete = false
 
     // Photo: take or choose one, then read it (food kind, label text, barcode).
@@ -463,8 +545,9 @@ struct MealEntryView: View {
     ///   - day: the diary day the meal belongs to.
     ///   - editing: meal to edit, or nil to add one.
     ///   - previous: the day's last meal, used to pre-fill the place for the next one.
-    init(day: Date, editing: MealEntry?, previous: MealEntry?) {
+    init(day: Date, editing: MealEntry?, previous: MealEntry?, onDelete: ((MealEntry) -> Void)? = nil) {
         self.editing = editing
+        self.onDelete = onDelete
         let cal = Calendar.current
         let start: Date
         if let editing {
@@ -480,6 +563,10 @@ struct MealEntryView: View {
         _amount = State(initialValue: editing?.amount ?? "")
         _hunger = State(initialValue: editing?.hunger ?? 3)
         _kcalText = State(initialValue: editing?.kcal.map(String.init) ?? "")
+        _carbsText = State(initialValue: editing?.carbsG.map(String.init) ?? "")
+        _proteinText = State(initialValue: editing?.proteinG.map(String.init) ?? "")
+        _fatText = State(initialValue: editing?.fatG.map(String.init) ?? "")
+        _sodiumText = State(initialValue: editing?.sodiumMg.map(String.init) ?? "")
         _photoData = State(initialValue: editing?.photo)
     }
 
@@ -489,7 +576,20 @@ struct MealEntryView: View {
                 Section {
                     DatePicker("Time", selection: $date, displayedComponents: [.date, .hourAndMinute])
                     TextField("Place (home, office, restaurant …)", text: $place)
-                    TextField("Food (what you ate)", text: $food)
+                    HStack {
+                        TextField("Food (what you ate)", text: $food)
+                        Button { toggleVoice() } label: {
+                            Image(systemName: voice.isListening ? "mic.fill" : "mic")
+                                .foregroundStyle(voice.isListening ? Theme.high : Theme.orange)
+                                .symbolEffect(.pulse, isActive: voice.isListening)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(voice.isListening ? "Stop dictation" : "Dictate meal")
+                    }
+                    if voice.isListening {
+                        Text("Listening… say what you ate, e.g. “비빔밥 한 그릇”").font(.footnote).foregroundStyle(Theme.high)
+                    }
+                    if let e = voice.error { Text(e).font(.footnote).foregroundStyle(Theme.high) }
                     TextField("Amount (1 bowl, half …)", text: $amount)
                     HStack {
                         TextField("Calories", text: $kcalText).keyboardType(.numberPad)
@@ -502,8 +602,35 @@ struct MealEntryView: View {
                         }
                         .buttonStyle(.borderless)
                     }
+                    DisclosureGroup("Nutrition (optional)") {
+                        nutrientField("Carbohydrate", $carbsText, "g")
+                        nutrientField("Protein", $proteinText, "g")
+                        nutrientField("Fat", $fatText, "g")
+                        nutrientField("Sodium", $sodiumText, "mg")
+                    }
+                    if !food.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button { startAI(fromText: true) } label: {
+                            Label(aiBusy ? "Asking AI…" : "Estimate calories & nutrition from the description",
+                                  systemImage: "sparkles")
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(aiBusy)
+                        Button { saveFavorite() } label: {
+                            Label(isFavorite ? "Saved in Favorites" : "Save as Favorite",
+                                  systemImage: isFavorite ? "star.fill" : "star")
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(isFavorite)
+                    }
+                    if aiFromText {
+                        if aiBusy { HStack(spacing: 8) { ProgressView(); Text("The AI is working it out…").foregroundStyle(.secondary) } }
+                        if let aiNote { Text(aiNote).font(.footnote).foregroundStyle(.secondary) }
+                        if let aiError { Text(aiError).font(.footnote).foregroundStyle(Theme.high) }
+                    }
                 }
-                if editing == nil { recentSection }
+                if editing == nil { favoritesSection; recentSection }
                 photoSection
                 if let aiResult { aiSuggestionSection(aiResult) }
                 if let scan, !scanning { suggestionSection(scan) }
@@ -532,9 +659,27 @@ struct MealEntryView: View {
                         .disabled(food.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .confirmationDialog("Send this to an AI service?", isPresented: $confirmAI, titleVisibility: .visible) {
+                Button("Send") {
+                    UserDefaults.standard.set(true, forKey: AIFoodAnalyzer.consentKey)
+                    Task { await runAI() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(aiFromText
+                     ? "The food description you typed is sent over the internet to the AI service(s) you set up in Settings. Nothing else is sent."
+                     : "The photo is sent over the internet to the AI service(s) you set up in Settings (Claude, ChatGPT, Gemini or Gateway) to identify the food. Nothing else is sent.")
+            }
+            .onChange(of: voice.transcript) { _, text in
+                guard voice.isListening || !text.isEmpty, !text.isEmpty else { return }
+                food = foodBeforeVoice.isEmpty ? text : foodBeforeVoice + ", " + text
+            }
+            .onDisappear { voice.stop() }
             .confirmationDialog("Delete this meal?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let editing { context.delete(editing) }
+                    if let editing {
+                        if let onDelete { onDelete(editing) } else { context.delete(editing) }
+                    }
                     dismiss()
                 }
             }
@@ -570,6 +715,10 @@ struct MealEntryView: View {
                             food = m.food
                             amount = m.amount
                             kcalText = m.kcal.map(String.init) ?? ""
+                            carbsText = m.carbsG.map(String.init) ?? ""
+                            proteinText = m.proteinG.map(String.init) ?? ""
+                            fatText = m.fatG.map(String.init) ?? ""
+                            sodiumText = m.sodiumMg.map(String.init) ?? ""
                         }
                     }
                 }
@@ -601,24 +750,16 @@ struct MealEntryView: View {
                 .buttonStyle(.borderless)
             }
             if photoData != nil {
-                Button { startAI() } label: {
-                    Label(aiBusy ? "Asking AI…" : "Analyze with AI", systemImage: "sparkles")
+                Button { startAI(fromText: false) } label: {
+                    Label(aiBusy && !aiFromText ? "Asking AI…" : "Analyze with AI", systemImage: "sparkles")
                 }
                 .buttonStyle(.borderless)
                 .disabled(aiBusy)
-                .confirmationDialog("Send this photo to an AI service?", isPresented: $confirmAI,
-                                    titleVisibility: .visible) {
-                    Button("Send Photo") {
-                        UserDefaults.standard.set(true, forKey: AIFoodAnalyzer.consentKey)
-                        Task { await runAI() }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("The photo is sent over the internet to the AI service(s) you set up in Settings (Claude, ChatGPT, Gemini or Gateway) to identify the food. Nothing else is sent.")
+                if !aiFromText {
+                    if aiBusy { HStack(spacing: 8) { ProgressView(); Text("The AI is looking at the photo…").foregroundStyle(.secondary) } }
+                    if let aiNote { Text(aiNote).font(.footnote).foregroundStyle(.secondary) }
+                    if let aiError { Text(aiError).font(.footnote).foregroundStyle(Theme.high) }
                 }
-                if aiBusy { HStack(spacing: 8) { ProgressView(); Text("The AI is looking at the photo…").foregroundStyle(.secondary) } }
-                if let aiNote { Text(aiNote).font(.footnote).foregroundStyle(.secondary) }
-                if let aiError { Text(aiError).font(.footnote).foregroundStyle(Theme.high) }
 
                 Button("Remove Photo", role: .destructive) {
                     photoData = nil; aiJPEG = nil; scan = nil; aiResult = nil; aiError = nil; aiNote = nil
@@ -639,7 +780,7 @@ struct MealEntryView: View {
     private func aiSuggestionSection(_ r: AIFood) -> some View {
         Section("AI result — tap to add") {
             if r.isEmpty {
-                Text("The AI found no food in this photo.").foregroundStyle(.secondary)
+                Text("The AI found no food.").foregroundStyle(.secondary)
             } else {
                 FlowLayout(spacing: 8) {
                     if !r.food.isEmpty { chip(r.food, "sparkles") { addFood(r.food) } }
@@ -648,14 +789,23 @@ struct MealEntryView: View {
                     if r.kcal > 0 {
                         chip("≈ \(r.kcal) kcal", "flame") { kcalText = String(r.kcal) }
                     }
+                    if r.hasNutrition {
+                        chip(nutritionSummary(r), "chart.pie") {
+                            carbsText = r.carbs > 0 ? String(r.carbs) : carbsText
+                            proteinText = r.protein > 0 ? String(r.protein) : proteinText
+                            fatText = r.fat > 0 ? String(r.fat) : fatText
+                            sodiumText = r.sodium > 0 ? String(r.sodium) : sodiumText
+                        }
+                    }
                 }
                 .padding(.vertical, 4)
             }
         }
     }
 
-    private func startAI() {
+    private func startAI(fromText: Bool) {
         aiError = nil
+        aiFromText = fromText
         guard AIProviderChain.hasAnyConfiguredProvider() else {
             aiError = AIError.noKey.localizedDescription
             return
@@ -667,23 +817,106 @@ struct MealEntryView: View {
         }
     }
 
-    /// Sends the photo to the AI chain and fills the empty Food / Amount fields with what it found.
+    /// Sends the photo (or the typed description) to the AI chain and fills the empty fields
+    /// with what it found.
     private func runAI() async {
-        guard let data = aiJPEG ?? photoData else { return }
+        let description = food.trimmingCharacters(in: .whitespaces)
+        let photo = aiJPEG ?? photoData
+        if aiFromText { guard !description.isEmpty else { return } } else { guard photo != nil else { return } }
         aiBusy = true
         aiError = nil
         defer { aiBusy = false }
         do {
-            let (r, provider, isFallback) = try await AIFoodAnalyzer.analyze(jpeg: data)
+            let (r, provider, isFallback) = aiFromText
+                ? try await AIFoodAnalyzer.analyze(description: description)
+                : try await AIFoodAnalyzer.analyze(jpeg: photo!)
             aiResult = r
             aiNote = isFallback ? "Answered by \(provider.shortName) (backup)" : "Read by \(provider.shortName)"
-            if food.trimmingCharacters(in: .whitespaces).isEmpty {
+            if !aiFromText, food.trimmingCharacters(in: .whitespaces).isEmpty {
                 addFood([r.brand, r.food].filter { !$0.isEmpty }.joined(separator: " · "))
             }
             if amount.trimmingCharacters(in: .whitespaces).isEmpty { amount = r.amount }
             if kcalText.isEmpty, r.kcal > 0 { kcalText = String(r.kcal) }
+            if carbsText.isEmpty, r.carbs > 0 { carbsText = String(r.carbs) }
+            if proteinText.isEmpty, r.protein > 0 { proteinText = String(r.protein) }
+            if fatText.isEmpty, r.fat > 0 { fatText = String(r.fat) }
+            if sodiumText.isEmpty, r.sodium > 0 { sodiumText = String(r.sodium) }
         } catch {
             aiError = error.localizedDescription
+        }
+    }
+
+    private func nutritionSummary(_ r: AIFood) -> String {
+        [r.carbs > 0 ? "C \(r.carbs)g" : nil, r.protein > 0 ? "P \(r.protein)g" : nil,
+         r.fat > 0 ? "F \(r.fat)g" : nil, r.sodium > 0 ? "Na \(r.sodium)mg" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func nutrientField(_ title: String, _ text: Binding<String>, _ unit: String) -> some View {
+        HStack {
+            Text(title)
+            TextField("–", text: text).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+            Text(unit).foregroundStyle(.secondary)
+        }
+    }
+
+    private func toggleVoice() {
+        if voice.isListening {
+            voice.stop()
+        } else {
+            foodBeforeVoice = food.trimmingCharacters(in: .whitespaces)
+            voice.toggle()
+        }
+    }
+
+    // MARK: Favorites
+
+    private var isFavorite: Bool {
+        let key = food.trimmingCharacters(in: .whitespaces).lowercased()
+        return favorites.contains { $0.food.lowercased() == key }
+    }
+
+    private func saveFavorite() {
+        let f = food.trimmingCharacters(in: .whitespaces)
+        guard !f.isEmpty, !isFavorite else { return }
+        context.insert(FavoriteMeal(food: f, amount: amount.trimmingCharacters(in: .whitespaces),
+                                    place: place.trimmingCharacters(in: .whitespaces),
+                                    kcal: Int(kcalText.filter(\.isNumber)),
+                                    carbsG: Int(carbsText.filter(\.isNumber)),
+                                    proteinG: Int(proteinText.filter(\.isNumber)),
+                                    fatG: Int(fatText.filter(\.isNumber)),
+                                    sodiumMg: Int(sodiumText.filter(\.isNumber))))
+        try? context.save()
+    }
+
+    private func apply(_ f: FavoriteMeal) {
+        food = f.food
+        amount = f.amount
+        if !f.place.isEmpty, place.trimmingCharacters(in: .whitespaces).isEmpty { place = f.place }
+        kcalText = f.kcal.map(String.init) ?? ""
+        carbsText = f.carbsG.map(String.init) ?? ""
+        proteinText = f.proteinG.map(String.init) ?? ""
+        fatText = f.fatG.map(String.init) ?? ""
+        sodiumText = f.sodiumMg.map(String.init) ?? ""
+    }
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        if !favorites.isEmpty {
+            Section("Favorites — tap to fill, hold to remove") {
+                FlowLayout(spacing: 8) {
+                    ForEach(favorites, id: \.id) { f in
+                        chip(f.food, "star.fill") { apply(f) }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    context.delete(f)
+                                    try? context.save()
+                                } label: { Label("Remove from Favorites", systemImage: "star.slash") }
+                            }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
         }
     }
 
@@ -738,6 +971,7 @@ struct MealEntryView: View {
         aiResult = nil
         aiError = nil
         aiNote = nil
+        aiFromText = false
         scanning = true
         scan = nil
         let result = await FoodScanner.scan(image.resized(maxSide: 1600))
@@ -757,12 +991,18 @@ struct MealEntryView: View {
         let food = food.trimmingCharacters(in: .whitespaces)
         let amount = amount.trimmingCharacters(in: .whitespaces)
         let kcal = Int(kcalText.filter(\.isNumber))
+        let carbs = Int(carbsText.filter(\.isNumber))
+        let protein = Int(proteinText.filter(\.isNumber))
+        let fat = Int(fatText.filter(\.isNumber))
+        let sodium = Int(sodiumText.filter(\.isNumber))
         if let m = editing {
             m.date = date; m.place = place; m.food = food; m.amount = amount; m.hunger = hunger; m.kcal = kcal
+            m.carbsG = carbs; m.proteinG = protein; m.fatG = fat; m.sodiumMg = sodium
             m.photo = photoData
         } else {
             context.insert(MealEntry(date: date, place: place, food: food, amount: amount,
-                                     hunger: hunger, kcal: kcal, photo: photoData))
+                                     hunger: hunger, kcal: kcal, carbsG: carbs, proteinG: protein,
+                                     fatG: fat, sodiumMg: sodium, photo: photoData))
         }
         try? context.save()
         dismiss()

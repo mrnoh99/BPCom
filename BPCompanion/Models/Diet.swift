@@ -41,11 +41,17 @@ final class MealEntry {
     var hunger: Int = 3
     /// Calories in kcal (optional).
     var kcal: Int?
+    /// Nutrition estimates for the portion (optional): grams, grams, grams, milligrams.
+    var carbsG: Int?
+    var proteinG: Int?
+    var fatG: Int?
+    var sodiumMg: Int?
     /// Small JPEG of the meal (kept out of the main store, synced as an iCloud asset).
     @Attribute(.externalStorage) var photo: Data?
 
     init(date: Date, place: String = "", food: String = "", amount: String = "",
-         hunger: Int = 3, kcal: Int? = nil, photo: Data? = nil) {
+         hunger: Int = 3, kcal: Int? = nil, carbsG: Int? = nil, proteinG: Int? = nil,
+         fatG: Int? = nil, sodiumMg: Int? = nil, photo: Data? = nil) {
         self.id = UUID()
         self.date = date
         self.place = place
@@ -53,7 +59,40 @@ final class MealEntry {
         self.amount = amount
         self.hunger = hunger
         self.kcal = kcal
+        self.carbsG = carbsG
+        self.proteinG = proteinG
+        self.fatG = fatG
+        self.sodiumMg = sodiumMg
         self.photo = photo
+    }
+}
+
+/// A meal kept for one-tap re-use (Diet › Add Meal › Favorites).
+@Model
+final class FavoriteMeal {
+    var id: UUID = UUID()
+    var created: Date = Date()
+    var food: String = ""
+    var amount: String = ""
+    var place: String = ""
+    var kcal: Int?
+    var carbsG: Int?
+    var proteinG: Int?
+    var fatG: Int?
+    var sodiumMg: Int?
+
+    init(food: String, amount: String = "", place: String = "", kcal: Int? = nil,
+         carbsG: Int? = nil, proteinG: Int? = nil, fatG: Int? = nil, sodiumMg: Int? = nil) {
+        self.id = UUID()
+        self.created = Date()
+        self.food = food
+        self.amount = amount
+        self.place = place
+        self.kcal = kcal
+        self.carbsG = carbsG
+        self.proteinG = proteinG
+        self.fatG = fatG
+        self.sodiumMg = sodiumMg
     }
 }
 

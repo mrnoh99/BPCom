@@ -234,6 +234,10 @@ struct DoctorReportView: View {
                         line("Calorie goal", "\(kcalGoal) kcal · within goal on \(daily.filter { $0.kcal <= kcalGoal }.count) of \(daily.count) days")
                     }
                 }
+                let sodium = DietMath.daily(ms, \.sodiumMg)
+                if !sodium.isEmpty {
+                    line("Average sodium", "\(sodium.reduce(0) { $0 + $1.value } / sodium.count) mg / day · over 2,000 mg on \(sodium.filter { $0.value > 2000 }.count) of \(sodium.count) days")
+                }
                 line("Average hunger", String(format: "%.1f of 5", Double(ms.reduce(0) { $0 + $1.hunger }) / Double(ms.count)))
                 let ex = ds.filter { ($0.exerciseMinutes ?? 0) > 0 }
                 if !ex.isEmpty {

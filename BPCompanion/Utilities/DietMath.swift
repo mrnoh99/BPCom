@@ -6,6 +6,19 @@ enum DietMath {
         meals.reduce(0) { $0 + ($1.kcal ?? 0) }
     }
 
+    /// Sum of one nutrient over the meals that have it (nil when none has it).
+    static func total(_ meals: [MealEntry], _ value: KeyPath<MealEntry, Int?>) -> Int? {
+        let values = meals.compactMap { $0[keyPath: value] }
+        return values.isEmpty ? nil : values.reduce(0, +)
+    }
+
+    /// Per day (start of day): the sum of one nutrient, only days where it was recorded.
+    static func daily(_ meals: [MealEntry], _ value: KeyPath<MealEntry, Int?>,
+                      calendar: Calendar = .current) -> [(day: Date, value: Int)] {
+        let groups = Dictionary(grouping: meals) { calendar.startOfDay(for: $0.date) }
+        return groups.keys.sorted().compactMap { d in total(groups[d]!, value).map { (d, $0) } }
+    }
+
     /// Calories left of the goal (negative = over). nil when no goal is set.
     static func remaining(goal: Int, total: Int) -> Int? {
         goal > 0 ? goal - total : nil

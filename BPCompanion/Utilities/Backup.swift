@@ -18,6 +18,15 @@ enum Backup {
         /// Diet diary (absent in backups made before the Diet tab existed).
         var dietDays: [DietDayItem]?
         var meals: [MealItem]?
+        var favorites: [FavoriteItem]?
+    }
+
+    struct FavoriteItem: Codable {
+        var id: UUID
+        var food: String
+        var amount: String
+        var place: String
+        var kcal, carbsG, proteinG, fatG, sodiumMg: Int?
     }
 
     struct DietDayItem: Codable {
@@ -38,6 +47,7 @@ enum Backup {
         var hunger: Int
         /// Absent in older backups.
         var kcal: Int?
+        var carbsG, proteinG, fatG, sodiumMg: Int?
         /// Small JPEG (absent in older backups and for meals without a photo).
         var photo: Data?
     }
@@ -83,6 +93,7 @@ enum Backup {
         let records = try context.fetch(FetchDescriptor<BodyRecord>(sortBy: [SortDescriptor(\.date)]))
         let days = try context.fetch(FetchDescriptor<DietDay>(sortBy: [SortDescriptor(\.day)]))
         let meals = try context.fetch(FetchDescriptor<MealEntry>(sortBy: [SortDescriptor(\.date)]))
+        let favorites = try context.fetch(FetchDescriptor<FavoriteMeal>(sortBy: [SortDescriptor(\.created)]))
         let file = File(
             created: .now,
             ownerName: UserDefaults.standard.string(forKey: SettingsKey.ownerName),
@@ -104,7 +115,12 @@ enum Backup {
             },
             meals: meals.map {
                 MealItem(id: $0.id, date: $0.date, place: $0.place, food: $0.food,
-                         amount: $0.amount, hunger: $0.hunger, kcal: $0.kcal, photo: $0.photo)
+                         amount: $0.amount, hunger: $0.hunger, kcal: $0.kcal, carbsG: $0.carbsG,
+                         proteinG: $0.proteinG, fatG: $0.fatG, sodiumMg: $0.sodiumMg, photo: $0.photo)
+            },
+            favorites: favorites.map {
+                FavoriteItem(id: $0.id, food: $0.food, amount: $0.amount, place: $0.place, kcal: $0.kcal,
+                             carbsG: $0.carbsG, proteinG: $0.proteinG, fatG: $0.fatG, sodiumMg: $0.sodiumMg)
             })
         return (try encoder.encode(file), readings.count, records.count, meals.count)
     }
@@ -182,12 +198,21 @@ enum Backup {
             let k = mealKey(item.date, item.food)
             guard !mealIDs.contains(item.id), !mealKeys.contains(k) else { continue }
             let m = MealEntry(date: item.date, place: item.place, food: item.food,
-                              amount: item.amount, hunger: item.hunger, kcal: item.kcal, photo: item.photo)
+                              amount: item.amount, hunger: item.hunger, kcal: item.kcal, carbsG: item.carbsG,
+                              proteinG: item.proteinG, fatG: item.fatG, sodiumMg: item.sodiumMg, photo: item.photo)
             m.id = item.id
             context.insert(m)
             mealIDs.insert(item.id)
             mealKeys.insert(k)
             mealsAdded += 1
+        }
+        let haveFavorites = try context.fetch(FetchDescriptor<FavoriteMeal>())
+        var favoriteKeys = Set(haveFavorites.map { $0.food.lowercased() })
+        for item in file.favorites ?? [] where favoriteKeys.insert(item.food.lowercased()).inserted {
+            let f = FavoriteMeal(food: item.food, amount: item.amount, place: item.place, kcal: item.kcal,
+                                 carbsG: item.carbsG, proteinG: item.proteinG, fatG: item.fatG, sodiumMg: item.sodiumMg)
+            f.id = item.id
+            context.insert(f)
         }
         let haveDays = try context.fetch(FetchDescriptor<DietDay>())
         var dayByStart = Dictionary(haveDays.map { (Calendar.current.startOfDay(for: $0.day), $0) },

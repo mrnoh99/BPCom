@@ -110,7 +110,8 @@ struct ReportsView: View {
         switch i {
         case 0:
             VStack(spacing: 0) {
-                StatsTable(stats: ReadingStats(readings), rowHeight: 58)
+                StatsTable(stats: ReadingStats(readings), rowHeight: 46)
+                MorningEveningCard(readings: readings)
                 Spacer(minLength: 0)
             }
             .readableWidth()
