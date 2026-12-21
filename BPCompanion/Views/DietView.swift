@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import PhotosUI
 
 /// Diet tab: the paper food diary on the phone. For each day — the meals (time, place,
 /// kind of food, amount, hunger), mood, exercise and symptoms/questions. Each meal is
@@ -189,7 +190,17 @@ struct DietView: View {
         HStack(alignment: .top, spacing: 6) {
             Text(Fmt.time(m.date)).frame(width: 48, alignment: .leading)
             Text(m.place).frame(maxWidth: .infinity, alignment: .leading)
-            Text(m.food).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: 4) {
+                if let data = m.photo, let ui = UIImage(data: data) {
+                    Image(uiImage: ui)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 30, height: 30)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                }
+                Text(m.food)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(m.amount).frame(maxWidth: .infinity, alignment: .leading)
             Text("\(m.hunger)")
                 .font(.caption.weight(.bold))
@@ -349,6 +360,13 @@ struct MealEntryView: View {
     @State private var hunger: Int
     @State private var confirmDelete = false
 
+    // Photo: take or choose one, then read it (food kind, label text, barcode).
+    @State private var photoData: Data?
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var showCamera = false
+    @State private var scanning = false
+    @State private var scan: FoodScanResult?
+
     /// - Parameters:
     ///   - day: the diary day the meal belongs to.
     ///   - editing: meal to edit, or nil to add one.
@@ -369,6 +387,7 @@ struct MealEntryView: View {
         _food = State(initialValue: editing?.food ?? "")
         _amount = State(initialValue: editing?.amount ?? "")
         _hunger = State(initialValue: editing?.hunger ?? 3)
+        _photoData = State(initialValue: editing?.photo)
     }
 
     var body: some View {
@@ -380,6 +399,8 @@ struct MealEntryView: View {
                     TextField("Food (what you ate)", text: $food)
                     TextField("Amount (1 bowl, half …)", text: $amount)
                 }
+                photoSection
+                if let scan, !scanning { suggestionSection(scan) }
                 Section("Hunger") {
                     Picker("Hunger", selection: $hunger) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
@@ -413,6 +434,116 @@ struct MealEntryView: View {
             }
         }
         .presentationDetents([.large])
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in Task { await use(image) } }
+                .ignoresSafeArea()
+        }
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    await use(image)
+                }
+                pickerItem = nil
+            }
+        }
+    }
+
+    // MARK: Photo
+
+    private var photoSection: some View {
+        Section("Photo") {
+            if let data = photoData, let ui = UIImage(data: data) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 180)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            HStack {
+                Button { showCamera = true } label: { Label("Take Photo", systemImage: "camera") }
+                    .buttonStyle(.borderless)
+                    .disabled(!CameraPicker.isAvailable)
+                Spacer()
+                PhotosPicker(selection: $pickerItem, matching: .images) {
+                    Label("Choose Photo", systemImage: "photo")
+                }
+                .buttonStyle(.borderless)
+            }
+            if photoData != nil {
+                Button("Remove Photo", role: .destructive) { photoData = nil; scan = nil }
+                    .buttonStyle(.borderless)
+            }
+            if scanning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Reading the photo…").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// Chips to tap: product from the barcode, food kinds, text read from the label.
+    @ViewBuilder
+    private func suggestionSection(_ s: FoodScanResult) -> some View {
+        Section("Tap to add") {
+            if s.isEmpty {
+                Text("Nothing recognised. Type it in, or try a closer photo of the label.")
+                    .foregroundStyle(.secondary)
+            } else {
+                FlowLayout(spacing: 8) {
+                    if let p = s.product {
+                        chip([p.brand, p.name].filter { !$0.isEmpty }.joined(separator: " "), "barcode.viewfinder") {
+                            addFood([p.brand, p.name].filter { !$0.isEmpty }.joined(separator: " "))
+                        }
+                        if !p.quantity.isEmpty {
+                            chip(p.quantity, "scalemass") { amount = p.quantity }
+                        }
+                    }
+                    ForEach(s.foods, id: \.self) { f in chip(f, "fork.knife") { addFood(f) } }
+                    ForEach(s.texts, id: \.self) { t in chip(t, "text.viewfinder") { addFood(t) } }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func chip(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.subheadline)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Theme.orange.opacity(0.25)))
+                .foregroundStyle(Theme.orangeLight)
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func addFood(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, !food.localizedCaseInsensitiveContains(t) else { return }
+        food = food.trimmingCharacters(in: .whitespaces).isEmpty ? t : food + ", " + t
+    }
+
+    /// Keeps a small copy of the photo with the meal and reads it.
+    private func use(_ image: UIImage) async {
+        photoData = image.resized(maxSide: 800).jpegData(compressionQuality: 0.6)
+        scanning = true
+        scan = nil
+        let result = await FoodScanner.scan(image.resized(maxSide: 1600))
+        scan = result
+        scanning = false
+        // A barcode match is reliable: fill the empty fields right away.
+        if let p = result.product {
+            if food.trimmingCharacters(in: .whitespaces).isEmpty {
+                addFood([p.brand, p.name].filter { !$0.isEmpty }.joined(separator: " "))
+            }
+            if amount.trimmingCharacters(in: .whitespaces).isEmpty { amount = p.quantity }
+        }
     }
 
     private func save() {
@@ -421,8 +552,10 @@ struct MealEntryView: View {
         let amount = amount.trimmingCharacters(in: .whitespaces)
         if let m = editing {
             m.date = date; m.place = place; m.food = food; m.amount = amount; m.hunger = hunger
+            m.photo = photoData
         } else {
-            context.insert(MealEntry(date: date, place: place, food: food, amount: amount, hunger: hunger))
+            context.insert(MealEntry(date: date, place: place, food: food, amount: amount,
+                                     hunger: hunger, photo: photoData))
         }
         try? context.save()
         dismiss()
