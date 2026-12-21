@@ -316,8 +316,13 @@ extension CSV {
 extension CSV {
     /// One row per meal (the day's mood, exercise and notes repeated on its rows); a day
     /// with only mood/exercise/notes gets one row without meal columns.
-    static func exportDiet(meals: [MealEntry], days: [DietDay]) -> (text: String, count: Int) {
+    static func exportDiet(meals allMeals: [MealEntry], days allDayRecords: [DietDay],
+                           from: Date? = nil, to: Date? = nil) -> (text: String, count: Int) {
         let cal = Calendar.current
+        let lower = from.map { cal.startOfDay(for: $0) } ?? .distantPast
+        let upper = to.flatMap { cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: $0)) } ?? .distantFuture
+        let meals = allMeals.filter { $0.date >= lower && $0.date < upper }
+        let days = allDayRecords.filter { $0.day >= lower && $0.day < upper }
         let dayFormat = DateFormatter()
         dayFormat.locale = Locale(identifier: "en_US_POSIX")
         dayFormat.dateFormat = "yyyy-MM-dd"
