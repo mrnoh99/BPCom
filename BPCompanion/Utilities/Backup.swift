@@ -36,6 +36,8 @@ enum Backup {
         var food: String
         var amount: String
         var hunger: Int
+        /// Small JPEG (absent in older backups and for meals without a photo).
+        var photo: Data?
     }
 
     struct ReadingItem: Codable {
@@ -100,7 +102,7 @@ enum Backup {
             },
             meals: meals.map {
                 MealItem(id: $0.id, date: $0.date, place: $0.place, food: $0.food,
-                         amount: $0.amount, hunger: $0.hunger)
+                         amount: $0.amount, hunger: $0.hunger, photo: $0.photo)
             })
         return (try encoder.encode(file), readings.count, records.count, meals.count)
     }
@@ -178,7 +180,7 @@ enum Backup {
             let k = mealKey(item.date, item.food)
             guard !mealIDs.contains(item.id), !mealKeys.contains(k) else { continue }
             let m = MealEntry(date: item.date, place: item.place, food: item.food,
-                              amount: item.amount, hunger: item.hunger)
+                              amount: item.amount, hunger: item.hunger, photo: item.photo)
             m.id = item.id
             context.insert(m)
             mealIDs.insert(item.id)

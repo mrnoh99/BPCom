@@ -71,6 +71,7 @@ enum SettingsKey {
     static let iCloudSync = "iCloudSyncEnabled"
     static let healthEnabled = "healthEnabled"
     static let healthReadBody = "healthReadBody"
+    static let aiModel = "aiModel"
     static let ownerName = "ownerName"
     static let defaultOwnerName = "Jaisung NOH"
 }

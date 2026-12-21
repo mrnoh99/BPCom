@@ -33,6 +33,7 @@ struct SettingsView: View {
     @StateObject private var health = HealthSync.shared
     @Environment(\.openURL) private var openURL
     @State private var healthResult: String?
+    @State private var aiResult: String?
     @State private var sourcesExpanded = false
     @ObservedObject private var bodyStore = BodyStore.shared
 
@@ -213,6 +214,8 @@ struct SettingsView: View {
                     }
                 }
 
+                AISettingsSection(message: $aiResult)
+
                 Section {
                     Toggle(isOn: $iCloudSync) {
                         Label("iCloud Sync", systemImage: "icloud")
@@ -312,6 +315,7 @@ struct SettingsView: View {
                 dataInfoExpanded = false
                 dataResult = nil
                 healthResult = nil
+                aiResult = nil
                 sourcesExpanded = false
                 health.clearMessages()
             }
