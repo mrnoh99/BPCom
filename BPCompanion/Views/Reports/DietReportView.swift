@@ -206,6 +206,10 @@ struct DietReportView: View {
         }
     }
 
+    private func avg(_ a: [(day: Date, value: Int)]) -> String {
+        a.isEmpty ? "–" : String(a.reduce(0) { $0 + $1.value } / a.count)
+    }
+
     private static let sodiumLimit = 2000   // mg per day (WHO advises under 2,000 mg sodium)
 
     @ViewBuilder
@@ -219,9 +223,6 @@ struct DietReportView: View {
                 .font(.footnote).multilineTextAlignment(.center)
                 .foregroundStyle(Theme.secondaryText).frame(maxWidth: .infinity, minHeight: 80)
         } else {
-            func avg(_ a: [(day: Date, value: Int)]) -> String {
-                a.isEmpty ? "–" : String(a.reduce(0) { $0 + $1.value } / a.count)
-            }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 tile("Carbohydrate", avg(carbs), "g / day", Theme.orangeLight)
                 tile("Protein", avg(protein), "g / day", Theme.low)
