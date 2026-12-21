@@ -14,6 +14,7 @@ struct DietView: View {
     @State private var day = Calendar.current.startOfDay(for: .now)
     @State private var showAdd = false
     @State private var editing: MealEntry?
+    @State private var showExport = false
 
     // Local copies of the day's text so typing never fights the database refresh.
     @State private var exerciseTypeText = ""
@@ -72,6 +73,9 @@ struct DietView: View {
             }
             .sheet(item: $editing) { m in
                 MealEntryView(day: day, editing: m, previous: nil)
+            }
+            .sheet(isPresented: $showExport) {
+                DietExportView(initialDay: day, meals: allMeals, days: allDays)
             }
             .task { await bodyStore.refresh() }
             .onAppear { loadDrafts() }
@@ -152,7 +156,15 @@ struct DietView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+
+            Button { showExport = true } label: {
+                Label("Export CSV…", systemImage: "square.and.arrow.up").font(.subheadline)
+            }
+            .buttonStyle(.borderless)
+            .tint(Theme.orangeLight)
+            .padding(.vertical, 10)
 
             if meals.isEmpty {
                 Text("No meals recorded for this day.")
@@ -160,7 +172,6 @@ struct DietView: View {
                     .padding(.bottom, 16)
             } else {
                 VStack(spacing: 1) {
-                    mealHeader
                     ForEach(meals) { m in
                         Button { editing = m } label: { mealRow(m) }
                             .buttonStyle(.plain)
@@ -171,48 +182,40 @@ struct DietView: View {
         }
     }
 
-    private var mealHeader: some View {
-        HStack(spacing: 6) {
-            Text("Time").frame(width: 48, alignment: .leading)
-            Text("Place").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Food").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Amount").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Hunger").frame(width: 50)
-        }
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(Theme.label)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Theme.cellHeader)
-    }
-
     private func mealRow(_ m: MealEntry) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Text(Fmt.time(m.date)).frame(width: 48, alignment: .leading)
-            Text(m.place).frame(maxWidth: .infinity, alignment: .leading)
-            HStack(alignment: .top, spacing: 4) {
-                if let data = m.photo, let ui = UIImage(data: data) {
-                    Image(uiImage: ui)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 30, height: 30)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                }
-                Text(m.food)
+        HStack(alignment: .top, spacing: 10) {
+            if let data = m.photo, let ui = UIImage(data: data) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(m.amount).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(Fmt.time(m.date)).fontWeight(.semibold).foregroundStyle(Theme.orangeLight)
+                    if !m.place.isEmpty {
+                        Text("· \(m.place)").foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                .font(.caption)
+                Text(m.food)
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !m.amount.isEmpty {
+                    Text(m.amount).font(.caption).foregroundStyle(Theme.secondaryText)
+                }
+            }
             Text("\(m.hunger)")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(Circle().fill(Hunger.color(m.hunger)))
-                .frame(width: 50)
         }
-        .font(.subheadline)
         .foregroundStyle(Theme.primaryText)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.cell)
         .contentShape(Rectangle())
     }
@@ -650,5 +653,75 @@ struct MealEntryView: View {
         }
         try? context.save()
         dismiss()
+    }
+}
+
+
+/// Pick a start and end date and save the diet diary between them (inclusive) as a CSV file.
+struct DietExportView: View {
+    let initialDay: Date
+    let meals: [MealEntry]
+    let days: [DietDay]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var from: Date
+    @State private var to: Date
+    @State private var showExporter = false
+    @State private var document = CSVDocument(text: "")
+    @State private var message: String?
+
+    init(initialDay: Date, meals: [MealEntry], days: [DietDay]) {
+        self.initialDay = initialDay
+        self.meals = meals
+        self.days = days
+        let cal = Calendar.current
+        _to = State(initialValue: cal.startOfDay(for: initialDay))
+        _from = State(initialValue: cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: initialDay)) ?? initialDay)
+    }
+
+    private var inRange: Int {
+        CSV.exportDiet(meals: meals, days: days, from: from, to: to).count
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Period") {
+                    DatePicker("Start date", selection: $from, in: ...to, displayedComponents: .date)
+                    DatePicker("End date", selection: $to, in: from..., displayedComponents: .date)
+                }
+                Section {
+                    Text("\(inRange) rows in this period")
+                        .foregroundStyle(.secondary)
+                    Button {
+                        let result = CSV.exportDiet(meals: meals, days: days, from: from, to: to)
+                        document = CSVDocument(text: result.text)
+                        showExporter = true
+                    } label: {
+                        Label("Export CSV", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(inRange == 0)
+                    if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                }
+            }
+            .navigationTitle("Export Diet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .fileExporter(isPresented: $showExporter, document: document,
+                          contentType: .commaSeparatedText, defaultFilename: fileName) { result in
+                switch result {
+                case .success: message = "Saved."
+                case .failure(let e): message = "Export failed: \(e.localizedDescription)"
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private var fileName: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        return "Diet_\(f.string(from: from))-\(f.string(from: to))"
     }
 }
