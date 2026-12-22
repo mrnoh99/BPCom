@@ -336,9 +336,15 @@ enum AIFoodAnalyzer {
     ]
 
     /// Sends the JPEG to the first provider that answers and returns what it recognised.
-    static func analyze(jpeg: Data) async throws
+    /// `hint`: what the person already typed in the Food field, if anything — it helps when the
+    /// photo is unclear (dark, blurry, a package seen from far away).
+    static func analyze(jpeg: Data, hint: String = "") async throws
         -> (food: AIFood, provider: AIProviderType, isFallback: Bool) {
-        try await run(jpeg: jpeg, prompt: prompt)
+        var p = prompt
+        if !hint.isEmpty {
+            p += "\nThe person says this is: \"\(hint)\". Use it as a hint for what the photo shows; if the photo clearly shows something else, trust the photo."
+        }
+        return try await run(jpeg: jpeg, prompt: p)
     }
 
     /// Same for a description in words (no photo is sent).
