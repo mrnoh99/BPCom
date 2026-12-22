@@ -19,6 +19,7 @@ struct ReportsView: View {
     @State private var page = 0
     @State private var showCustom = false
     @State private var shareItem: ShareImage?
+    @Environment(\.modelContext) private var modelContext
 
     private let titles = ["Summary", "Trend", "Range", "Statistics"]
 
@@ -63,15 +64,14 @@ struct ReportsView: View {
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if kind == .bp {
-                        Button(action: snapshot) {
-                            Image(systemName: "camera").font(.title3)
-                        }
-                        .accessibilityLabel("Share snapshot")
-                    } else if kind == .weight, bodyStore.sources.count > 1 {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if kind == .weight, bodyStore.sources.count > 1 {
                         sourceMenu
                     }
+                    Button(action: snapshot) {
+                        Image(systemName: "square.and.arrow.up").font(.title3)
+                    }
+                    .accessibilityLabel("Share this page as an image")
                 }
             }
             .orangeNavigationBar()
@@ -122,18 +122,36 @@ struct ReportsView: View {
         }
     }
 
-    /// Camera button: renders the current page (with its period) to an image and opens the share sheet.
+    /// Share button: renders the current page (with its period) to an image and opens the
+    /// share sheet — for Blood Pressure, Weight and Diet.
     @MainActor
     private func snapshot() {
+        let title: String
+        let page: AnyView
+        switch kind {
+        case .bp:
+            title = "\(titles[self.page]) · \(filter.rawValue)"
+            page = AnyView(pageView(self.page).frame(height: 620))
+        case .weight:
+            title = WeightReportView.titles[weightPage] + (source.map { " · \($0)" } ?? "")
+            page = AnyView(WeightReportView(period: .constant(period), source: .constant(source),
+                                            page: .constant(weightPage), snapshot: true)
+                .fixedSize(horizontal: false, vertical: true))
+        case .diet:
+            title = DietReportView.titles[dietPage]
+            page = AnyView(DietReportView(period: .constant(period), page: .constant(dietPage), snapshot: true)
+                .environment(\.modelContext, modelContext)
+                .fixedSize(horizontal: false, vertical: true))
+        }
         let content = VStack(spacing: 0) {
-            Text("\(titles[page]) · \(filter.rawValue)")
+            Text(title)
                 .font(.headline)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(Theme.header)
             PeriodHeader(period: .constant(period), showsArrows: false)
-            pageView(page).frame(height: 620)
+            page
         }
         .frame(width: 400)
         .background(Theme.background)

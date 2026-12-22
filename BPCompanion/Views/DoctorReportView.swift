@@ -10,6 +10,7 @@ struct DoctorReportView: View {
     @Query(sort: \MealEntry.date) private var meals: [MealEntry]
     @Query private var dietDays: [DietDay]
     @ObservedObject private var bodyStore = BodyStore.shared
+    @ObservedObject private var activity = ActivityStore.shared
     @AppStorage(SettingsKey.ownerName) private var ownerName = SettingsKey.defaultOwnerName
     @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
 
@@ -61,7 +62,7 @@ struct DoctorReportView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .sheet(item: $shareItem) { item in ActivityView(items: [item.url]) }
-            .task { await bodyStore.refresh() }
+            .task { await bodyStore.refresh(); await activity.refresh() }
         }
         .presentationDetents([.medium, .large])
     }
@@ -240,6 +241,10 @@ struct DoctorReportView: View {
                     line("Average sodium", "\(sodium.reduce(0) { $0 + $1.value } / sodium.count) mg / day · over 2,000 mg on \(sodium.filter { $0.value > 2000 }.count) of \(sodium.count) days")
                 }
                 line("Average hunger", String(format: "%.1f of 5", Double(ms.reduce(0) { $0 + $1.hunger }) / Double(ms.count)))
+                let burned = activity.days.filter { p.contains($0.key) && $0.value.activeKcal > 0 }.map(\.value.activeKcal)
+                if !burned.isEmpty {
+                    line("Exercise calories (Health)", "\(Int(burned.reduce(0, +) / Double(burned.count))) kcal / day active · \(burned.count) days")
+                }
                 let ex = ds.filter { ($0.exerciseMinutes ?? 0) > 0 }
                 if !ex.isEmpty {
                     line("Exercise", "\(ex.count) days · \(ex.reduce(0) { $0 + ($1.exerciseMinutes ?? 0) }) min")

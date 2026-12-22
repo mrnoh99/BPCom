@@ -122,3 +122,10 @@ tools/make_icon.py          앱 아이콘 생성 스크립트 (Pillow)
 - 식사를 지우면 화면 아래에 **Undo** 가 8초간 나옵니다(목록·수정 화면 모두).
 - **자동 안전 백업**(이 기기 내부, 최근 12개): 하루 한 번(앱 사용 시), 그리고 백업 복원·가져온 윈마이 데이터 삭제 **직전**. Settings › Restore from Backup › **Safety backups (this device)** 에서 되돌립니다.
 - 혈압 분석(Reports › Diet › Analysis): 나트륨·칼로리가 많은 날과 적은 날의 평균 수축기 혈압 비교, 나트륨과 수축기 혈압의 상관계수(기록 7일 이상일 때). 내 기록 안의 연관성일 뿐 원인을 증명하지는 않습니다.
+
+## 운동 칼로리 (건강 앱)
+
+- Settings › Apple Health › **Read Exercise Calories**(기본 켜짐): 건강 앱의 **활동 에너지(운동으로 소모한 칼로리)** 와 **운동 시간**을 읽기 전용으로 가져옵니다(Apple Watch·iPhone 값, 중복 없이 하루 합계). 처음 Diet 탭을 열 때 건강 앱 권한 창이 한 번 뜹니다.
+- Diet 탭 Exercise: 그날의 "○○ kcal burned · ○○ min exercise", "Eaten − burned = net", 운동 시간 칸이 비었으면 "Use ○○ min from Health" 버튼.
+- Reports › Diet: Summary 타일(하루 평균 소모), Calories 페이지 **EATEN vs BURNED** 막대 그래프와 평균 순칼로리, Analysis 문장. History › Diet 행에 소모 칼로리, 건강 리포트 PDF 와 식사 CSV(`Active Energy from Health (kcal)` 열)에도 포함.
+- 권한을 거부했거나 기록이 없으면 안내 문구만 나옵니다(읽기 권한은 앱이 거부 여부를 알 수 없습니다).

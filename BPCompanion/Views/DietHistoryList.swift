@@ -8,6 +8,7 @@ struct DietHistoryList: View {
     @Query(sort: \MealEntry.date, order: .reverse) private var meals: [MealEntry]
     @Query private var dayRecords: [DietDay]
     @State private var collapsed: Set<String> = []
+    @ObservedObject private var activity = ActivityStore.shared
 
     struct DayItem: Identifiable {
         let date: Date
@@ -63,6 +64,7 @@ struct DietHistoryList: View {
                                    description: Text("Add meals in the Diet tab."))
         } else {
             list
+                .task { await activity.refresh() }
         }
     }
 
@@ -72,7 +74,7 @@ struct DietHistoryList: View {
                 Section {
                     if !collapsed.contains(section.id) {
                         ForEach(section.items) { d in
-                            DietDayRow(day: d)
+                            DietDayRow(day: d, burned: activity.day(d.date).map { Int($0.activeKcal.rounded()) })
                                 .listRowBackground(Theme.background)
                                 .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                                 .listRowSeparatorTint(Theme.gridLine)
@@ -118,6 +120,8 @@ struct DietHistoryList: View {
 
 private struct DietDayRow: View {
     let day: DietDayListItem
+    /// Exercise calories from Health that day.
+    let burned: Int?
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -150,6 +154,10 @@ private struct DietDayRow: View {
                     Circle().fill(Hunger.color(Int(day.avgHunger.rounded()))).frame(width: 8, height: 8)
                     Text(String(format: "hunger %.1f", day.avgHunger))
                         .font(.caption2).foregroundStyle(Theme.secondaryText)
+                }
+                if let burned, burned > 0 {
+                    Label("\(burned) kcal burned", systemImage: "flame")
+                        .font(.caption2).foregroundStyle(Theme.normal)
                 }
                 if let min = day.record?.exerciseMinutes, min > 0 {
                     Label("\(min) min", systemImage: "figure.run")

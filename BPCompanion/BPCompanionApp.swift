@@ -14,7 +14,8 @@ struct BPCompanionApp: App {
         // Health writing is on by default (the permission sheet is shown on first launch).
         UserDefaults.standard.register(defaults: [SettingsKey.healthEnabled: true,
                                                   BodyStore.excludedSourcesKey: BodyStore.defaultExcludedSources,
-                                                  SettingsKey.healthReadBody: true])
+                                                  SettingsKey.healthReadBody: true,
+                                                  SettingsKey.healthReadActivity: true])
         CloudSyncMonitor.shared.configure(cloudEnabled: cloudEnabled, setupError: setupError)
 
         // Page dots on the Reports screen
@@ -78,6 +79,8 @@ enum SettingsKey {
     static let iCloudSync = "iCloudSyncEnabled"
     static let healthEnabled = "healthEnabled"
     static let healthReadBody = "healthReadBody"
+    /// Read exercise calories (active energy) and exercise minutes from Health.
+    static let healthReadActivity = "healthReadActivity"
     static let aiModel = "aiModel"
     static let ownerName = "ownerName"
     /// Daily calorie goal in kcal, 0 = off.

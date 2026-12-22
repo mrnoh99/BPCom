@@ -10,9 +10,12 @@ struct DietReportView: View {
     @Query private var allDays: [DietDay]
     @Query(sort: \Reading.date) private var allReadings: [Reading]
     @ObservedObject private var body_ = BodyStore.shared
+    @ObservedObject private var activity = ActivityStore.shared
     @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
     @Binding var period: ReportPeriod
     @Binding var page: Int
+    /// True when rendered into a shared image: just the current page, no paging or scrolling.
+    var snapshot = false
 
     static let titles = ["Diet Summary", "Calories", "Habits", "Analysis"]
 
@@ -60,15 +63,29 @@ struct DietReportView: View {
                 .foregroundStyle(Theme.primaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TabView(selection: $page) {
-                    pageScroll { summary }.tag(0)
-                    pageScroll { calories }.tag(1)
-                    pageScroll { habits }.tag(2)
-                    pageScroll { analysis }.tag(3)
+                if snapshot {
+                    VStack(spacing: 0) { pageContent(page) }
+                } else {
+                    TabView(selection: $page) {
+                        ForEach(0..<4, id: \.self) { i in
+                            pageScroll { pageContent(i) }.tag(i)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .always))
+                    .indexViewStyle(.page(backgroundDisplayMode: .never))
                 }
-                .tabViewStyle(.page(indexDisplayMode: .always))
-                .indexViewStyle(.page(backgroundDisplayMode: .never))
             }
+        }
+        .task { await activity.refresh() }
+    }
+
+    @ViewBuilder
+    private func pageContent(_ i: Int) -> some View {
+        switch i {
+        case 0: summary
+        case 1: calories
+        case 2: habits
+        default: analysis
         }
     }
 
@@ -97,6 +114,7 @@ struct DietReportView: View {
                 tile("Avg hunger", avgHunger.map { String(format: "%.1f", $0) } ?? "–", "of 5",
                      avgHunger.map { Hunger.color(Int($0.rounded())) } ?? Theme.secondaryText)
                 tile("Exercise", "\(exercise.count)", "days · \(minutes) min", Theme.normal)
+                tile("Burned (Health)", avgBurned.map { String($0) } ?? "–", "kcal / day active", Theme.normal)
                 tile("Notes", "\(dayRecords.filter { !$0.notes.isEmpty }.count)", "days with symptoms", Theme.elevated)
             }
             .padding(.horizontal, 12)
@@ -199,6 +217,8 @@ struct DietReportView: View {
                         .font(.caption).foregroundStyle(Theme.secondaryText).padding(8)
                 }
             }
+            SectionTitle("EATEN vs BURNED")
+            eatenBurnedChart
             SectionTitle("CALORIES & WEIGHT")
             kcalWeightChart
             SectionTitle("NUTRITION (DAILY AVERAGE)")
@@ -251,6 +271,63 @@ struct DietReportView: View {
                 .padding(.top, 8)
                 Text("Daily sodium (red = over 2,000 mg, the usual advice for adults).")
                     .font(.caption).foregroundStyle(Theme.secondaryText).padding(.bottom, 8)
+            }
+        }
+    }
+
+    /// Active calories from Health per day in the period (days with a value).
+    private var burnedDays: [(day: Date, kcal: Int)] {
+        activity.days
+            .filter { period.contains($0.key) && $0.value.activeKcal > 0 }
+            .map { ($0.key, Int($0.value.activeKcal.rounded())) }
+            .sorted { $0.0 < $1.0 }
+    }
+
+    private var avgBurned: Int? {
+        let d = burnedDays
+        return d.isEmpty ? nil : d.reduce(0) { $0 + $1.kcal } / d.count
+    }
+
+    private struct EatBurn: Identifiable {
+        let date: Date
+        let kind: String
+        let kcal: Int
+        var id: String { "\(date.timeIntervalSince1970)-\(kind)" }
+    }
+
+    /// Per day: calories eaten next to calories burned by exercise (Apple Health).
+    @ViewBuilder
+    private var eatenBurnedChart: some View {
+        let eaten = kcalDays.map { EatBurn(date: $0.date, kind: "Eaten", kcal: $0.kcal) }
+        let burned = burnedDays.map { EatBurn(date: $0.day, kind: "Burned", kcal: $0.kcal) }
+        if eaten.isEmpty || burned.isEmpty {
+            Text(activity.isEnabled
+                 ? "Needs calories in your meals and exercise calories from Health."
+                 : "Turn on Settings › Apple Health › Read Exercise Calories.")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+                .frame(maxWidth: .infinity, minHeight: 70)
+        } else {
+            Chart(eaten + burned) { p in
+                BarMark(x: .value("Date", p.date, unit: .day), y: .value("kcal", p.kcal))
+                    .foregroundStyle(by: .value("Type", p.kind))
+                    .position(by: .value("Type", p.kind))
+            }
+            .chartForegroundStyleScale(["Eaten": Theme.orange, "Burned": Theme.normal])
+            .chartXScale(domain: period.from...period.end)
+            .chartXAxis { dateAxis }
+            .chartYAxis { valueAxis }
+            .chartLegend(position: .top, alignment: .leading)
+            .frame(height: 220)
+            .padding(.horizontal, 10)
+            let both = Set(eaten.map(\.date)).intersection(burned.map(\.date))
+            if both.count >= 1 {
+                let eatenBy = Dictionary(uniqueKeysWithValues: eaten.map { ($0.date, $0.kcal) })
+                let burnedBy = Dictionary(uniqueKeysWithValues: burned.map { ($0.date, $0.kcal) })
+                let net = both.map { (eatenBy[$0] ?? 0) - (burnedBy[$0] ?? 0) }
+                let avgNet = net.reduce(0, +) / net.count
+                statRow("Average net (eaten − burned)", "\(avgNet > 0 ? "+" : "")\(avgNet) kcal / day")
+                    .padding(.top, 6)
             }
         }
     }
@@ -466,6 +543,11 @@ struct DietReportView: View {
             let tail = avgKcal.map { " while eating about \(Int($0.rounded())) kcal a day" } ?? ""
             out.append(Insight(symbol: "scalemass", color: Theme.weightLine,
                                text: "Weight changed \(sign)\(BodyStore.Metric.weight.format(change)) \(unit) (\(BodyStore.Metric.weight.format(first.value)) → \(BodyStore.Metric.weight.format(last.value)))\(tail)."))
+        }
+
+        if let burned = avgBurned {
+            out.append(Insight(symbol: "flame", color: Theme.normal,
+                               text: "Exercise burned about \(burned) kcal a day (active energy from Health)."))
         }
 
         // Late-night eating and skipped breakfast

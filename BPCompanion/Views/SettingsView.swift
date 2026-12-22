@@ -30,6 +30,7 @@ struct SettingsView: View {
 
     @AppStorage(SettingsKey.healthEnabled) private var healthEnabled = true
     @AppStorage(SettingsKey.healthReadBody) private var healthReadBody = true
+    @AppStorage(SettingsKey.healthReadActivity) private var healthReadActivity = true
     @StateObject private var health = HealthSync.shared
     @Environment(\.openURL) private var openURL
     @State private var healthResult: String?
@@ -215,6 +216,13 @@ struct SettingsView: View {
                         .onChange(of: healthReadBody) { _, on in
                             if on { Task { try? await health.requestAuthorization(); await BodyStore.shared.refresh() } }
                         }
+                        Toggle(isOn: $healthReadActivity) {
+                            Label("Read Exercise Calories", systemImage: "flame")
+                        }
+                        .tint(Theme.orange)
+                        .onChange(of: healthReadActivity) { _, on in
+                            if on { Task { await ActivityStore.shared.refresh() } }
+                        }
                         if healthReadBody && !bodyStore.allSources.isEmpty {
                             DisclosureGroup("Body Data Sources", isExpanded: $sourcesExpanded) {
                                 ForEach(bodyStore.allSources, id: \.self) { name in
@@ -391,7 +399,7 @@ struct SettingsView: View {
         let body = CSV.exportBody()
         let meals = (try? context.fetch(FetchDescriptor<MealEntry>())) ?? []
         let days = (try? context.fetch(FetchDescriptor<DietDay>())) ?? []
-        let diet = CSV.exportDiet(meals: meals, days: days)
+        let diet = CSV.exportDiet(meals: meals, days: days, activeKcal: ActivityStore.shared.activeKcalByDay)
         exportDoc = ExportDocument(.folder([
             "BloodPressure_Data_\(day).csv": CSV.export(readings),
             "Body_Data_\(day).csv": body.text,
