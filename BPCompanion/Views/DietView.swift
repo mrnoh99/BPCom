@@ -10,6 +10,7 @@ struct DietView: View {
     @Query(sort: \MealEntry.date) private var allMeals: [MealEntry]
     @Query private var allDays: [DietDay]
     @ObservedObject private var bodyStore = BodyStore.shared
+    @ObservedObject private var activity = ActivityStore.shared
 
     @State private var day = Calendar.current.startOfDay(for: .now)
     @State private var showAdd = false
@@ -90,7 +91,7 @@ struct DietView: View {
                     deleting = nil
                 }
             }
-            .task { await bodyStore.refresh() }
+            .task { await bodyStore.refresh(); await activity.refresh() }
             .onAppear { loadDrafts() }
             .onChange(of: day) { _, _ in loadDrafts() }
             .onChange(of: allDays.count) { _, _ in loadDrafts() }
@@ -394,6 +395,43 @@ struct DietView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 80)
                 Text("min").foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, activity.isEnabled ? 0 : 12)
+            healthActivityLines
+        }
+    }
+
+    /// Exercise calories and minutes recorded in Apple Health (Apple Watch / iPhone) that day.
+    @ViewBuilder
+    private var healthActivityLines: some View {
+        if activity.isEnabled {
+            VStack(alignment: .leading, spacing: 6) {
+                if let a = activity.day(day), a.activeKcal > 0 || a.exerciseMinutes > 0 {
+                    let burned = Int(a.activeKcal.rounded())
+                    let minutes = Int(a.exerciseMinutes.rounded())
+                    HStack(spacing: 6) {
+                        Image(systemName: "flame.fill").foregroundStyle(Theme.normal)
+                        Text("\(burned) kcal burned").fontWeight(.semibold)
+                        Text("· \(minutes) min exercise · Health").foregroundStyle(Theme.secondaryText)
+                    }
+                    .font(.subheadline)
+                    if totalKcal > 0 {
+                        let net = totalKcal - burned
+                        Text("Eaten \(totalKcal) − burned \(burned) = \(net) kcal net")
+                            .font(.footnote)
+                            .foregroundStyle(net > 0 ? Theme.elevated : Theme.normal)
+                    }
+                    if minutes > 0, exerciseMinutesText.isEmpty {
+                        Button("Use \(minutes) min from Health") { exerciseMinutesText = String(minutes) }
+                            .font(.footnote)
+                            .buttonStyle(.borderless)
+                    }
+                } else if activity.loaded {
+                    Text("No exercise calories from Health for this day. Allow Active Energy under Health › Sharing › BP Companion.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -1088,7 +1126,7 @@ struct DietExportView: View {
     }
 
     private var inRange: Int {
-        CSV.exportDiet(meals: meals, days: days, from: from, to: to).count
+        CSV.exportDiet(meals: meals, days: days, from: from, to: to, activeKcal: ActivityStore.shared.activeKcalByDay).count
     }
 
     var body: some View {
@@ -1102,7 +1140,7 @@ struct DietExportView: View {
                     Text("\(inRange) rows in this period")
                         .foregroundStyle(.secondary)
                     Button {
-                        let result = CSV.exportDiet(meals: meals, days: days, from: from, to: to)
+                        let result = CSV.exportDiet(meals: meals, days: days, from: from, to: to, activeKcal: ActivityStore.shared.activeKcalByDay)
                         document = CSVDocument(text: result.text)
                         showExporter = true
                     } label: {

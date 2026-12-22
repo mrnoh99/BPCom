@@ -317,7 +317,8 @@ extension CSV {
     /// One row per meal (the day's mood, exercise and notes repeated on its rows); a day
     /// with only mood/exercise/notes gets one row without meal columns.
     static func exportDiet(meals allMeals: [MealEntry], days allDayRecords: [DietDay],
-                           from: Date? = nil, to: Date? = nil) -> (text: String, count: Int) {
+                           from: Date? = nil, to: Date? = nil,
+                           activeKcal: [Date: Double] = [:]) -> (text: String, count: Int) {
         let cal = Calendar.current
         let lower = from.map { cal.startOfDay(for: $0) } ?? .distantPast
         let upper = to.flatMap { cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: $0)) } ?? .distantFuture
@@ -332,7 +333,7 @@ extension CSV {
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
 
         let header = ["Date", "Time", "Place", "Food", "Amount", "Portion eaten (%)", "Calories (kcal)", "Carbs (g)", "Protein (g)", "Fat (g)", "Sodium (mg)", "Hunger (1-5)", "Mood",
-                      "Exercise", "Exercise (min)", "Symptoms / Questions"]
+                      "Exercise", "Exercise (min)", "Active Energy from Health (kcal)", "Symptoms / Questions"]
         var lines = [header.map(q).joined(separator: ",")]
 
         let dayRecords = Dictionary(days.map { (cal.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { a, _ in a })
@@ -343,7 +344,8 @@ extension CSV {
         for d in allDays {
             let r = dayRecords[d]
             let mood = r?.mood.flatMap(Mood.init(rawValue:))?.title ?? ""
-            let dayFields = [mood, r?.exerciseType ?? "", r?.exerciseMinutes.map(String.init) ?? "", r?.notes ?? ""]
+            let burned = activeKcal[d].map { String(Int($0.rounded())) } ?? ""
+            let dayFields = [mood, r?.exerciseType ?? "", r?.exerciseMinutes.map(String.init) ?? "", burned, r?.notes ?? ""]
             let list = (mealsByDay[d] ?? []).sorted { $0.date < $1.date }
             if list.isEmpty {
                 lines.append((([dayFormat.string(from: d), "", "", "", "", "", "", "", "", "", "", ""]) + dayFields).map(q).joined(separator: ","))
