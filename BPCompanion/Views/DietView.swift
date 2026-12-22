@@ -921,7 +921,15 @@ struct MealEntryView: View {
         do {
             let (r, provider, isFallback) = aiFromText
                 ? try await AIFoodAnalyzer.analyze(description: description)
-                : try await AIFoodAnalyzer.analyze(jpeg: photo!)
+                : try await AIFoodAnalyzer.analyze(jpeg: photo!, hint: description)
+            if r.isEmpty {
+                aiResult = nil
+                aiNote = nil
+                aiError = aiFromText
+                    ? "The AI could not make out a meal from this description. Add more detail (dish names, amounts) and try again."
+                    : "The AI could not recognise any food in this photo. Retake it closer and brighter, or type what it is in Food (the AI then uses it as a hint) and tap Analyze with AI again — or just fill in the fields yourself."
+                return
+            }
             aiResult = r
             aiNote = isFallback ? "Answered by \(provider.shortName) (backup)" : "Read by \(provider.shortName)"
             if !aiFromText, food.trimmingCharacters(in: .whitespaces).isEmpty {
