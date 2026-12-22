@@ -49,12 +49,19 @@ enum DietMath {
         return out
     }
 
-    /// Calories of the last meal with the same food that had calories. `meals` newest first.
+    /// Calories of the whole amount of the last meal with the same food that had calories
+    /// (a half-eaten meal is scaled back up). `meals` newest first.
     static func lastKcal(for food: String, in meals: [MealEntry]) -> Int? {
         let key = food.trimmingCharacters(in: .whitespaces).lowercased()
         guard !key.isEmpty else { return nil }
-        return meals.first {
+        guard let m = meals.first(where: {
             $0.food.trimmingCharacters(in: .whitespaces).lowercased() == key && $0.kcal != nil
-        }?.kcal
+        }) else { return nil }
+        return m.whole(m.kcal)
+    }
+
+    /// The eaten share of a whole-amount value.
+    static func eaten(_ whole: Int?, percent: Int) -> Int? {
+        whole.map { ($0 * percent + 50) / 100 }
     }
 }

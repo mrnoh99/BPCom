@@ -241,7 +241,7 @@ struct DietView: View {
                                                     second: 0, of: day) ?? day)
         context.insert(MealEntry(date: target, place: m.place, food: m.food, amount: m.amount,
                                  hunger: m.hunger, kcal: m.kcal, carbsG: m.carbsG, proteinG: m.proteinG,
-                                 fatG: m.fatG, sodiumMg: m.sodiumMg, photo: m.photo))
+                                 fatG: m.fatG, sodiumMg: m.sodiumMg, portionPercent: m.portionPercent, photo: m.photo))
         try? context.save()
     }
 
@@ -250,8 +250,9 @@ struct DietView: View {
         guard !key.isEmpty else { return }
         let existing = (try? context.fetch(FetchDescriptor<FavoriteMeal>())) ?? []
         guard !existing.contains(where: { $0.food.lowercased() == key }) else { return }
-        context.insert(FavoriteMeal(food: m.food, amount: m.amount, place: m.place, kcal: m.kcal,
-                                    carbsG: m.carbsG, proteinG: m.proteinG, fatG: m.fatG, sodiumMg: m.sodiumMg))
+        context.insert(FavoriteMeal(food: m.food, amount: m.amount, place: m.place, kcal: m.whole(m.kcal),
+                                    carbsG: m.whole(m.carbsG), proteinG: m.whole(m.proteinG),
+                                    fatG: m.whole(m.fatG), sodiumMg: m.whole(m.sodiumMg)))
         try? context.save()
     }
 
@@ -260,19 +261,21 @@ struct DietView: View {
         let date: Date
         let place, food, amount: String
         let hunger: Int
-        let kcal, carbsG, proteinG, fatG, sodiumMg: Int?
+        let kcal, carbsG, proteinG, fatG, sodiumMg, portionPercent: Int?
         let photo: Data?
         let id: UUID
 
         init(_ m: MealEntry) {
             date = m.date; place = m.place; food = m.food; amount = m.amount; hunger = m.hunger
             kcal = m.kcal; carbsG = m.carbsG; proteinG = m.proteinG; fatG = m.fatG; sodiumMg = m.sodiumMg
+            portionPercent = m.portionPercent
             photo = m.photo; id = m.id
         }
 
         func makeMeal() -> MealEntry {
             let m = MealEntry(date: date, place: place, food: food, amount: amount, hunger: hunger, kcal: kcal,
-                              carbsG: carbsG, proteinG: proteinG, fatG: fatG, sodiumMg: sodiumMg, photo: photo)
+                              carbsG: carbsG, proteinG: proteinG, fatG: fatG, sodiumMg: sodiumMg,
+                              portionPercent: portionPercent, photo: photo)
             m.id = id
             return m
         }
@@ -331,7 +334,7 @@ struct DietView: View {
                 Text(m.food)
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                let detail = [m.amount, m.kcal.map { "\($0) kcal" } ?? "", m.sodiumMg.map { "Na \($0) mg" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                let detail = [m.amount, m.portionPercent.map { "\($0)% eaten" } ?? "", m.kcal.map { "\($0) kcal" } ?? "", m.sodiumMg.map { "Na \($0) mg" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(Theme.secondaryText)
                 }
@@ -518,6 +521,8 @@ struct MealEntryView: View {
     @State private var proteinText: String
     @State private var fatText: String
     @State private var sodiumText: String
+    /// Percent of the food eaten; the calorie / nutrition fields hold the whole amount.
+    @State private var portion: Int
     @Query(sort: \MealEntry.date, order: .reverse) private var history: [MealEntry]
     @Query(sort: \FavoriteMeal.created) private var favorites: [FavoriteMeal]
     @StateObject private var voice = VoiceDictation()
@@ -562,11 +567,12 @@ struct MealEntryView: View {
         _food = State(initialValue: editing?.food ?? "")
         _amount = State(initialValue: editing?.amount ?? "")
         _hunger = State(initialValue: editing?.hunger ?? 3)
-        _kcalText = State(initialValue: editing?.kcal.map(String.init) ?? "")
-        _carbsText = State(initialValue: editing?.carbsG.map(String.init) ?? "")
-        _proteinText = State(initialValue: editing?.proteinG.map(String.init) ?? "")
-        _fatText = State(initialValue: editing?.fatG.map(String.init) ?? "")
-        _sodiumText = State(initialValue: editing?.sodiumMg.map(String.init) ?? "")
+        _portion = State(initialValue: editing?.portion ?? 100)
+        _kcalText = State(initialValue: editing.flatMap { $0.whole($0.kcal) }.map(String.init) ?? "")
+        _carbsText = State(initialValue: editing.flatMap { $0.whole($0.carbsG) }.map(String.init) ?? "")
+        _proteinText = State(initialValue: editing.flatMap { $0.whole($0.proteinG) }.map(String.init) ?? "")
+        _fatText = State(initialValue: editing.flatMap { $0.whole($0.fatG) }.map(String.init) ?? "")
+        _sodiumText = State(initialValue: editing.flatMap { $0.whole($0.sodiumMg) }.map(String.init) ?? "")
         _photoData = State(initialValue: editing?.photo)
     }
 
@@ -591,8 +597,9 @@ struct MealEntryView: View {
                     }
                     if let e = voice.error { Text(e).font(.footnote).foregroundStyle(Theme.high) }
                     TextField("Amount (1 bowl, half …)", text: $amount)
+                    portionRow
                     HStack {
-                        TextField("Calories", text: $kcalText).keyboardType(.numberPad)
+                        TextField(portion == 100 ? "Calories" : "Calories (whole amount)", text: $kcalText).keyboardType(.numberPad)
                         Text("kcal").foregroundStyle(.secondary)
                     }
                     if kcalText.isEmpty, let k = DietMath.lastKcal(for: food, in: history.filter { $0.id != editing?.id }) {
@@ -701,6 +708,52 @@ struct MealEntryView: View {
         }
     }
 
+    // MARK: Portion eaten
+
+    private static func portionLabel(_ p: Int) -> String {
+        switch p {
+        case 25: return "¼"
+        case 50: return "½"
+        case 75: return "¾"
+        case 100: return "All"
+        default: return "\(p)%"
+        }
+    }
+
+    /// How much of the photographed / listed food was eaten. Calories and nutrition are
+    /// typed (or estimated by the AI) for the whole amount and saved for the eaten share.
+    private var portionRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Portion eaten")
+                Spacer()
+                Text("\(portion)%").foregroundStyle(Theme.orangeLight).monospacedDigit()
+            }
+            HStack(spacing: 8) {
+                ForEach([25, 50, 75, 100], id: \.self) { p in
+                    Button(Self.portionLabel(p)) { portion = p }
+                        .buttonStyle(.bordered)
+                        .tint(portion == p ? Theme.orange : .gray)
+                }
+                Spacer(minLength: 0)
+                Stepper("Portion", value: $portion, in: 5...300, step: 5).labelsHidden()
+            }
+            if portion != 100, let line = eatenSummary {
+                Text(line).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var eatenSummary: String? {
+        func part(_ text: String, _ unit: String, _ label: String) -> String? {
+            guard let whole = Int(text.filter(\.isNumber)), let eaten = DietMath.eaten(whole, percent: portion) else { return nil }
+            return "\(label) \(eaten) of \(whole) \(unit)"
+        }
+        let parts = [part(kcalText, "kcal", "Eaten:"), part(sodiumText, "mg", "Na")].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     // MARK: Recent foods
 
     /// Foods eaten before, newest first: one tap fills food, amount and calories.
@@ -714,11 +767,12 @@ struct MealEntryView: View {
                         chip(m.food, "clock.arrow.circlepath") {
                             food = m.food
                             amount = m.amount
-                            kcalText = m.kcal.map(String.init) ?? ""
-                            carbsText = m.carbsG.map(String.init) ?? ""
-                            proteinText = m.proteinG.map(String.init) ?? ""
-                            fatText = m.fatG.map(String.init) ?? ""
-                            sodiumText = m.sodiumMg.map(String.init) ?? ""
+                            portion = 100
+                            kcalText = m.whole(m.kcal).map(String.init) ?? ""
+                            carbsText = m.whole(m.carbsG).map(String.init) ?? ""
+                            proteinText = m.whole(m.proteinG).map(String.init) ?? ""
+                            fatText = m.whole(m.fatG).map(String.init) ?? ""
+                            sodiumText = m.whole(m.sodiumMg).map(String.init) ?? ""
                         }
                     }
                 }
@@ -893,6 +947,7 @@ struct MealEntryView: View {
         food = f.food
         amount = f.amount
         if !f.place.isEmpty, place.trimmingCharacters(in: .whitespaces).isEmpty { place = f.place }
+        portion = 100
         kcalText = f.kcal.map(String.init) ?? ""
         carbsText = f.carbsG.map(String.init) ?? ""
         proteinText = f.proteinG.map(String.init) ?? ""
@@ -990,19 +1045,22 @@ struct MealEntryView: View {
         let place = place.trimmingCharacters(in: .whitespaces)
         let food = food.trimmingCharacters(in: .whitespaces)
         let amount = amount.trimmingCharacters(in: .whitespaces)
-        let kcal = Int(kcalText.filter(\.isNumber))
-        let carbs = Int(carbsText.filter(\.isNumber))
-        let protein = Int(proteinText.filter(\.isNumber))
-        let fat = Int(fatText.filter(\.isNumber))
-        let sodium = Int(sodiumText.filter(\.isNumber))
+        func eaten(_ text: String) -> Int? { DietMath.eaten(Int(text.filter(\.isNumber)), percent: portion) }
+        let kcal = eaten(kcalText)
+        let carbs = eaten(carbsText)
+        let protein = eaten(proteinText)
+        let fat = eaten(fatText)
+        let sodium = eaten(sodiumText)
+        let portionPercent: Int? = portion == 100 ? nil : portion
         if let m = editing {
             m.date = date; m.place = place; m.food = food; m.amount = amount; m.hunger = hunger; m.kcal = kcal
             m.carbsG = carbs; m.proteinG = protein; m.fatG = fat; m.sodiumMg = sodium
+            m.portionPercent = portionPercent
             m.photo = photoData
         } else {
             context.insert(MealEntry(date: date, place: place, food: food, amount: amount,
                                      hunger: hunger, kcal: kcal, carbsG: carbs, proteinG: protein,
-                                     fatG: fat, sodiumMg: sodium, photo: photoData))
+                                     fatG: fat, sodiumMg: sodium, portionPercent: portionPercent, photo: photoData))
         }
         try? context.save()
         dismiss()
