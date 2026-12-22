@@ -98,4 +98,27 @@ final class DietLogicTests: XCTestCase {
         XCTAssertTrue(csv.text.contains("Sodium (mg)"))
         XCTAssertTrue(csv.text.contains("\"700\""))
     }
+
+    func testPortionEatenScalesWholeAmountBothWays() {
+        XCTAssertEqual(DietMath.eaten(560, percent: 50), 280)
+        XCTAssertEqual(DietMath.eaten(300, percent: 75), 225)
+        XCTAssertNil(DietMath.eaten(nil, percent: 50))
+        let half = MealEntry(date: date(2026, 1, 1), food: "Pizza", kcal: 280, sodiumMg: 450, portionPercent: 50)
+        XCTAssertEqual(half.whole(half.kcal), 560)
+        XCTAssertEqual(half.whole(half.sodiumMg), 900)
+        let all = MealEntry(date: date(2026, 1, 1), food: "Rice", kcal: 300)
+        XCTAssertEqual(all.whole(all.kcal), 300)
+    }
+
+    func testLastKcalSuggestsTheWholeAmountOfAPartlyEatenMeal() {
+        let meals = [MealEntry(date: date(2026, 1, 1), food: "Pizza", kcal: 280, portionPercent: 50)]
+        XCTAssertEqual(DietMath.lastKcal(for: "pizza", in: meals), 560)
+    }
+
+    func testDietCSVHasPortionColumn() {
+        let meals = [MealEntry(date: date(2026, 1, 1), food: "Pizza", kcal: 280, portionPercent: 50)]
+        let csv = CSV.exportDiet(meals: meals, days: [])
+        XCTAssertTrue(csv.text.contains("Portion eaten (%)"))
+        XCTAssertTrue(csv.text.contains("\"50\""))
+    }
 }
