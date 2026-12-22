@@ -10,6 +10,8 @@ struct WeightReportView: View {
     /// nil = all apps
     @Binding var source: String?
     @Binding var page: Int
+    /// True when rendered into a shared image: just the current page, no paging or scrolling.
+    var snapshot = false
 
     @State private var metric: BodyStore.Metric = .weight
     @State private var showAllHistory = false
@@ -23,26 +25,37 @@ struct WeightReportView: View {
             if body_.loaded && !body_.hasAnyData {
                 BodyEmptyState()
             } else {
-                TabView(selection: $page) {
-                    pageScroll {
-                        if body_.weightAccessLikelyOff {
-                            WeightAccessHint().padding([.horizontal, .top], 12)
+                if snapshot {
+                    VStack(spacing: 0) { pageContent(page) }
+                } else {
+                    TabView(selection: $page) {
+                        ForEach(0..<5, id: \.self) { i in
+                            pageScroll { pageContent(i) }.tag(i)
                         }
-                        latestCard
-                        Theme.separator.frame(height: 4)
-                        summaryTable
                     }
-                    .tag(0)
-                    pageScroll { trend }.tag(1)
-                    pageScroll { composition }.tag(2)
-                    pageScroll { analysis }.tag(3)
-                    pageScroll { history }.tag(4)
+                    .tabViewStyle(.page(indexDisplayMode: .always))
+                    .indexViewStyle(.page(backgroundDisplayMode: .never))
                 }
-                .tabViewStyle(.page(indexDisplayMode: .always))
-                .indexViewStyle(.page(backgroundDisplayMode: .never))
             }
         }
         .task { await body_.refresh() }
+    }
+
+    @ViewBuilder
+    private func pageContent(_ i: Int) -> some View {
+        switch i {
+        case 0:
+            if body_.weightAccessLikelyOff {
+                WeightAccessHint().padding([.horizontal, .top], 12)
+            }
+            latestCard
+            Theme.separator.frame(height: 4)
+            summaryTable
+        case 1: trend
+        case 2: composition
+        case 3: analysis
+        default: history
+        }
     }
 
     private func pageScroll<C: View>(@ViewBuilder _ content: () -> C) -> some View {

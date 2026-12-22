@@ -13,6 +13,8 @@ struct DietReportView: View {
     @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
     @Binding var period: ReportPeriod
     @Binding var page: Int
+    /// True when rendered into a shared image: just the current page, no paging or scrolling.
+    var snapshot = false
 
     static let titles = ["Diet Summary", "Calories", "Habits", "Analysis"]
 
@@ -60,15 +62,28 @@ struct DietReportView: View {
                 .foregroundStyle(Theme.primaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TabView(selection: $page) {
-                    pageScroll { summary }.tag(0)
-                    pageScroll { calories }.tag(1)
-                    pageScroll { habits }.tag(2)
-                    pageScroll { analysis }.tag(3)
+                if snapshot {
+                    VStack(spacing: 0) { pageContent(page) }
+                } else {
+                    TabView(selection: $page) {
+                        ForEach(0..<4, id: \.self) { i in
+                            pageScroll { pageContent(i) }.tag(i)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .always))
+                    .indexViewStyle(.page(backgroundDisplayMode: .never))
                 }
-                .tabViewStyle(.page(indexDisplayMode: .always))
-                .indexViewStyle(.page(backgroundDisplayMode: .never))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func pageContent(_ i: Int) -> some View {
+        switch i {
+        case 0: summary
+        case 1: calories
+        case 2: habits
+        default: analysis
         }
     }
 
