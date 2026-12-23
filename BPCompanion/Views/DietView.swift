@@ -617,6 +617,9 @@ struct MealEntryView: View {
     var body: some View {
         NavigationStack {
             Form {
+                photoSection
+                if let aiResult { aiSuggestionSection(aiResult) }
+                if let scan, !scanning { suggestionSection(scan) }
                 Section {
                     DatePicker("Time", selection: $date, displayedComponents: [.date, .hourAndMinute])
                     TextField("Place (home, office, restaurant …)", text: $place)
@@ -676,9 +679,6 @@ struct MealEntryView: View {
                     }
                 }
                 if editing == nil { favoritesSection; recentSection }
-                photoSection
-                if let aiResult { aiSuggestionSection(aiResult) }
-                if let scan, !scanning { suggestionSection(scan) }
                 Section("Hunger") {
                     Picker("Hunger", selection: $hunger) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
