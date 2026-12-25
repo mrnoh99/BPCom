@@ -110,6 +110,16 @@ final class DietLogicTests: XCTestCase {
         XCTAssertEqual(all.whole(all.kcal), 300)
     }
 
+    func testCountMultipliesPerItemValues() {
+        // 3 dumplings at 60 kcal each, all eaten: saved 180; one item is 60 again.
+        let m = MealEntry(date: date(2026, 1, 1), food: "Dumpling", kcal: 180, count: 3)
+        XCTAssertEqual(m.whole(m.kcal), 60)
+        XCTAssertEqual(DietMath.eaten(60, percent: 100 * 3), 180)
+        // Half of 4 items: 4 × 50% = 200%.
+        let half = MealEntry(date: date(2026, 1, 1), food: "Roll", kcal: 100, portionPercent: 50, count: 4)
+        XCTAssertEqual(half.whole(half.kcal), 50)
+    }
+
     func testLastKcalSuggestsTheWholeAmountOfAPartlyEatenMeal() {
         let meals = [MealEntry(date: date(2026, 1, 1), food: "Pizza", kcal: 280, portionPercent: 50)]
         XCTAssertEqual(DietMath.lastKcal(for: "pizza", in: meals), 560)

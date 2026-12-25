@@ -332,7 +332,7 @@ extension CSV {
         timeFormat.dateFormat = "HH:mm"
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
 
-        let header = ["Date", "Time", "Place", "Food", "Amount", "Portion eaten (%)", "Calories (kcal)", "Carbs (g)", "Protein (g)", "Fat (g)", "Sodium (mg)", "Hunger (1-5)", "Mood",
+        let header = ["Date", "Time", "Place", "Food", "Amount", "Count", "Portion eaten (%)", "Calories (kcal)", "Carbs (g)", "Protein (g)", "Fat (g)", "Sodium (mg)", "Hunger (1-5)", "Mood",
                       "Exercise", "Exercise (min)", "Active Energy from Health (kcal)", "Symptoms / Questions"]
         var lines = [header.map(q).joined(separator: ",")]
 
@@ -348,12 +348,12 @@ extension CSV {
             let dayFields = [mood, r?.exerciseType ?? "", r?.exerciseMinutes.map(String.init) ?? "", burned, r?.notes ?? ""]
             let list = (mealsByDay[d] ?? []).sorted { $0.date < $1.date }
             if list.isEmpty {
-                lines.append((([dayFormat.string(from: d), "", "", "", "", "", "", "", "", "", "", ""]) + dayFields).map(q).joined(separator: ","))
+                lines.append((([dayFormat.string(from: d), "", "", "", "", "", "", "", "", "", "", "", ""]) + dayFields).map(q).joined(separator: ","))
                 rows += 1
             }
             for m in list {
                 let fields = [dayFormat.string(from: d), timeFormat.string(from: m.date), m.place, m.food,
-                              m.amount, String(m.portion), m.kcal.map(String.init) ?? "", m.carbsG.map(String.init) ?? "",
+                              m.amount, String(m.quantity), String(m.portion), m.kcal.map(String.init) ?? "", m.carbsG.map(String.init) ?? "",
                               m.proteinG.map(String.init) ?? "", m.fatG.map(String.init) ?? "",
                               m.sodiumMg.map(String.init) ?? "", String(m.hunger)] + dayFields
                 lines.append(fields.map(q).joined(separator: ","))

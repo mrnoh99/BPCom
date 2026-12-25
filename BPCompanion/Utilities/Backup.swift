@@ -50,6 +50,8 @@ enum Backup {
         var carbsG, proteinG, fatG, sodiumMg: Int?
         /// Percent eaten; absent = all.
         var portionPercent: Int?
+        /// Number of items; absent = 1.
+        var count: Int?
         /// Small JPEG (absent in older backups and for meals without a photo).
         var photo: Data?
     }
@@ -119,7 +121,7 @@ enum Backup {
                 MealItem(id: $0.id, date: $0.date, place: $0.place, food: $0.food,
                          amount: $0.amount, hunger: $0.hunger, kcal: $0.kcal, carbsG: $0.carbsG,
                          proteinG: $0.proteinG, fatG: $0.fatG, sodiumMg: $0.sodiumMg,
-                         portionPercent: $0.portionPercent,
+                         portionPercent: $0.portionPercent, count: $0.count,
                          photo: includePhotos ? $0.photo : nil)
             },
             favorites: favorites.map {
@@ -204,7 +206,7 @@ enum Backup {
             let m = MealEntry(date: item.date, place: item.place, food: item.food,
                               amount: item.amount, hunger: item.hunger, kcal: item.kcal, carbsG: item.carbsG,
                               proteinG: item.proteinG, fatG: item.fatG, sodiumMg: item.sodiumMg,
-                              portionPercent: item.portionPercent, photo: item.photo)
+                              portionPercent: item.portionPercent, count: item.count, photo: item.photo)
             m.id = item.id
             context.insert(m)
             mealIDs.insert(item.id)
