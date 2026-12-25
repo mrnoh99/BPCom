@@ -30,7 +30,7 @@
 		</dict>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>BP Companion uses the camera to photograph your meals and food labels, and reads them on your device to fill in the food name.</string>
+	<string>BP Companion uses the camera to photograph your meals and food labels, and your blood pressure monitor display, and reads them on your device to fill in the food name or the numbers.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>BP Companion listens when you tap the microphone button, to type the meal you describe.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

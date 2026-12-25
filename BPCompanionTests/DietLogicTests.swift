@@ -158,4 +158,19 @@ final class DietLogicTests: XCTestCase {
         XCTAssertEqual(BodyStore.matchingMinute(1997, in: health), 2000)
         XCTAssertNil(BodyStore.matchingMinute(1500, in: health))
     }
+
+    func testMonitorReadingPicksSystolicDiastolicAndPulse() {
+        XCTAssertEqual(BPMonitorScanner.pick([128, 82, 64]), BPMonitorReading(systolic: 128, diastolic: 82, pulse: 64))
+        // A stray number before the pair is skipped.
+        XCTAssertEqual(BPMonitorScanner.pick([12, 135, 88]), BPMonitorReading(systolic: 135, diastolic: 88, pulse: nil))
+        XCTAssertNil(BPMonitorScanner.pick([82, 128]))   // diastolic above systolic
+        XCTAssertNil(BPMonitorScanner.pick([120]))
+    }
+
+    func testAIMonitorAnswerIsValidated() {
+        XCTAssertEqual(AIBPAnalyzer.parse("{\"systolic\":131,\"diastolic\":79,\"pulse\":70}"),
+                       BPMonitorReading(systolic: 131, diastolic: 79, pulse: 70))
+        XCTAssertNil(AIBPAnalyzer.parse("{\"systolic\":0,\"diastolic\":0,\"pulse\":0}"))
+        XCTAssertEqual(AIBPAnalyzer.parse("```json\n{\"systolic\":120,\"diastolic\":80,\"pulse\":0}\n```")?.pulse, nil)
+    }
 }
