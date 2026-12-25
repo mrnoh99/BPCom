@@ -13,9 +13,12 @@ enum YunmaiImport {
         var added = 0
         var updated = 0
         var total = 0
+        /// Already in the app, nothing to add.
+        var skipped: Int { max(total - added - updated, 0) }
         var message: String {
-            var parts = ["Imported \(total) weigh-ins from YUNMAI: \(added) new"]
-            if updated > 0 { parts.append("\(updated) completed") }
+            var parts = ["Read \(total) weigh-ins from YUNMAI: \(added) new"]
+            if updated > 0 { parts.append("\(updated) completed with missing values") }
+            if skipped > 0 { parts.append("\(skipped) already in the app (not added again)") }
             return parts.joined(separator: ", ") + "."
         }
     }
@@ -68,13 +71,16 @@ enum YunmaiImport {
 
     @MainActor
     private static func merge(_ rows: [Row], into context: ModelContext) throws -> Result {
+        removeDuplicates(in: context)
         let existing = try context.fetch(FetchDescriptor<BodyRecord>())
         var byMinute = Dictionary(existing.map { ($0.minuteKey, $0) }, uniquingKeysWith: { a, _ in a })
         var result = Result(total: rows.count)
 
         for row in rows {
             let key = Int(row.date.timeIntervalSince1970 / 60)
-            if let r = byMinute[key] {
+            // The same weigh-in: same minute, or a minute or two off with the same weight
+            // (a CSV made in another time zone setting or with seconds cut off).
+            if let r = existingRecord(near: key, weight: row.weight, in: byMinute) {
                 if fill(r, from: row) { result.updated += 1 }
             } else {
                 let r = BodyRecord(date: row.date)
@@ -86,6 +92,54 @@ enum YunmaiImport {
         }
         try context.save()
         return result
+    }
+
+    /// The stored weigh-in that `key` (minute) belongs to: exact minute, else within 2 minutes
+    /// when the weights agree (or one has none).
+    private static func existingRecord(near key: Int, weight: Double?, in byMinute: [Int: BodyRecord]) -> BodyRecord? {
+        if let exact = byMinute[key] { return exact }
+        for d in 1...2 {
+            for k in [key - d, key + d] {
+                guard let r = byMinute[k] else { continue }
+                if let a = r.weight, let b = weight, abs(a - b) > 0.2 { continue }
+                return r
+            }
+        }
+        return nil
+    }
+
+    /// Merges records of the same weigh-in (same minute, or within 2 minutes with the same
+    /// weight) into the oldest one and deletes the rest — e.g. when two devices imported the
+    /// same file before iCloud had synced.
+    @MainActor
+    static func removeDuplicates(in context: ModelContext) {
+        guard let all = try? context.fetch(FetchDescriptor<BodyRecord>(sortBy: [SortDescriptor(\.date)])),
+              all.count > 1 else { return }
+        var kept: [BodyRecord] = []
+        var removed = 0
+        for r in all {
+            if let k = kept.last(where: { abs($0.minuteKey - r.minuteKey) <= 2 && sameWeight($0, r) }) {
+                merge(r, into: k)
+                context.delete(r)
+                removed += 1
+            } else {
+                kept.append(r)
+            }
+        }
+        if removed > 0 { try? context.save() }
+    }
+
+    private static func sameWeight(_ a: BodyRecord, _ b: BodyRecord) -> Bool {
+        if a.minuteKey == b.minuteKey { return true }
+        guard let x = a.weight, let y = b.weight else { return true }
+        return abs(x - y) <= 0.2
+    }
+
+    private static func merge(_ r: BodyRecord, into k: BodyRecord) {
+        let paths: [ReferenceWritableKeyPath<BodyRecord, Double?>] = [
+            \.weight, \.bmi, \.bodyFat, \.leanMass, \.skeletalMuscle, \.muscle, \.water, \.protein,
+            \.visceralFat, \.boneMass, \.bmr, \.bodyAge, \.impedance, \.height]
+        for p in paths where k[keyPath: p] == nil { k[keyPath: p] = r[keyPath: p] }
     }
 
     /// Copies values the record does not have yet. Returns true when something changed.

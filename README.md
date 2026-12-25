@@ -145,3 +145,9 @@ tools/make_icon.py          앱 아이콘 생성 스크립트 (Pillow)
 - **사진 모아보기**: Diet 탭 왼쪽 위 버튼 — 식사 사진을 월별 격자로, 눌러서 해당 식사를 열어 수정.
 - **홈 화면 위젯**: 앱이 App Group(`group.com.jaisungnoh.BPCompanion`)에 최신 혈압과 오늘 칼로리·수분 요약을 씁니다. 위젯 확장 타깃과 App Group 은 Xcode 에서 한 번 추가해야 합니다 — `BPCompanionWidget/README.md` 참고.
 - **단위 테스트**: `BPCompanionTests/README.md` 의 3단계로 Xcode 에 연결.
+
+## 윈마이 가져오기의 중복 방지
+
+- 같은 파일을 다시 가져와도 **같은 측정은 다시 추가되지 않습니다**(같은 분, 또는 2분 이내이면서 체중이 0.2 kg 이내로 같으면 같은 측정). 결과 메시지에 "N already in the app (not added again)"로 건너뛴 개수가 나옵니다. 빈 항목만 채웁니다.
+- 건강 앱에 같은 측정이 이미 있으면(±3분) 가져온 기록은 별도 줄로 나오지 않고 건강 앱 줄에 합쳐져 골격근·수분 등만 붙습니다. "Send All to Health" 도 건강 앱에 이미 있는 측정(±3분)은 다시 쓰지 않습니다.
+- 두 기기에서 같은 파일을 가져와 iCloud 에서 중복이 생기면, 앱이 열릴 때와 가져올 때 자동으로 하나로 합칩니다.

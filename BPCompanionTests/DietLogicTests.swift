@@ -150,4 +150,12 @@ final class DietLogicTests: XCTestCase {
         XCTAssertTrue(csv.text.contains("\"1750\""))
         XCTAssertTrue(csv.text.contains("\"8123\""))
     }
+
+    func testSameWeighInMatchesWithinAFewMinutes() {
+        let health: Set<Int> = [1000, 2000]
+        XCTAssertEqual(BodyStore.matchingMinute(1000, in: health), 1000)
+        XCTAssertEqual(BodyStore.matchingMinute(1002, in: health), 1000)
+        XCTAssertEqual(BodyStore.matchingMinute(1997, in: health), 2000)
+        XCTAssertNil(BodyStore.matchingMinute(1500, in: health))
+    }
 }
