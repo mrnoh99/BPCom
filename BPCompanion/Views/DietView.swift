@@ -625,7 +625,7 @@ struct MealEntryView: View {
                 if let scan, !scanning { suggestionSection(scan) }
                 Section {
                     DatePicker("Time", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                    TextField("Place (home, office, restaurant …)", text: $place)
+                    placePicker
                     HStack {
                         TextField("Food (what you ate)", text: $food)
                         Button { toggleVoice() } label: {
@@ -1068,6 +1068,43 @@ struct MealEntryView: View {
                 .padding(.vertical, 4)
             }
         }
+    }
+
+    private static let presetPlaces: [(name: String, symbol: String)] = [
+        ("Home", "house"), ("Office", "building.2"), ("Restaurant", "fork.knife")]
+
+    /// Home / Office / Restaurant in one tap, places typed before, and a free-text field.
+    private var placePicker: some View {
+        let current = place.trimmingCharacters(in: .whitespaces)
+        let presetNames = Set(Self.presetPlaces.map { $0.name.lowercased() })
+        var seen = Set<String>()
+        let custom = history.map { $0.place.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !presetNames.contains($0.lowercased()) && seen.insert($0.lowercased()).inserted }
+            .prefix(4)
+        return VStack(alignment: .leading, spacing: 8) {
+            FlowLayout(spacing: 8) {
+                ForEach(Self.presetPlaces, id: \.name) { p in
+                    placeChip(p.name, p.symbol, selected: current.lowercased() == p.name.lowercased())
+                }
+                ForEach(Array(custom), id: \.self) { name in
+                    placeChip(name, "mappin", selected: current.lowercased() == name.lowercased())
+                }
+            }
+            TextField("Place — or type your own", text: $place)
+        }
+    }
+
+    private func placeChip(_ title: String, _ symbol: String, selected: Bool) -> some View {
+        Button { place = selected ? "" : title } label: {
+            Label(title, systemImage: symbol)
+                .font(.subheadline)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(selected ? Theme.orange : Theme.orange.opacity(0.2)))
+                .foregroundStyle(selected ? Color.white : Theme.orangeLight)
+        }
+        .buttonStyle(.borderless)
     }
 
     private func chip(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
