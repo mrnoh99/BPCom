@@ -35,6 +35,8 @@ enum Backup {
         var mood: Int?
         var exerciseType: String
         var exerciseMinutes: Int?
+        /// Absent in older backups.
+        var waterMl: Int?
         var notes: String
     }
 
@@ -115,7 +117,7 @@ enum Backup {
             },
             dietDays: days.map {
                 DietDayItem(id: $0.id, day: $0.day, mood: $0.mood, exerciseType: $0.exerciseType,
-                            exerciseMinutes: $0.exerciseMinutes, notes: $0.notes)
+                            exerciseMinutes: $0.exerciseMinutes, waterMl: $0.waterMl, notes: $0.notes)
             },
             meals: meals.map {
                 MealItem(id: $0.id, date: $0.date, place: $0.place, food: $0.food,
@@ -238,6 +240,7 @@ enum Backup {
             if d.mood == nil { d.mood = item.mood }
             if d.exerciseType.isEmpty { d.exerciseType = item.exerciseType }
             if d.exerciseMinutes == nil { d.exerciseMinutes = item.exerciseMinutes }
+            if d.waterMl == nil { d.waterMl = item.waterMl }
             if d.notes.isEmpty { d.notes = item.notes }
         }
         try context.save()

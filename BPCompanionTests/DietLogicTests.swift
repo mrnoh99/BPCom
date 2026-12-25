@@ -131,4 +131,23 @@ final class DietLogicTests: XCTestCase {
         XCTAssertTrue(csv.text.contains("Portion eaten (%)"))
         XCTAssertTrue(csv.text.contains("\"50\""))
     }
+
+    func testWaterCountsAsARecordedDay() {
+        let day = DietDay(day: date(2026, 1, 1))
+        XCTAssertTrue(day.isEmpty)
+        day.waterMl = 500
+        XCTAssertFalse(day.isEmpty)
+    }
+
+    func testDietCSVHasHealthAndWaterColumns() {
+        let d = Calendar.current.startOfDay(for: date(2026, 1, 1))
+        let day = DietDay(day: d)
+        day.waterMl = 1750
+        var h = ActivityStore.Day()
+        h.activeKcal = 400; h.restingKcal = 1600; h.steps = 8123
+        let csv = CSV.exportDiet(meals: [], days: [day], health: [d: h])
+        XCTAssertTrue(csv.text.contains("Water (ml)"))
+        XCTAssertTrue(csv.text.contains("\"1750\""))
+        XCTAssertTrue(csv.text.contains("\"8123\""))
+    }
 }

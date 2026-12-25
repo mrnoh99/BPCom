@@ -8,6 +8,7 @@ struct DietHistoryList: View {
     @Query(sort: \MealEntry.date, order: .reverse) private var meals: [MealEntry]
     @Query private var dayRecords: [DietDay]
     @State private var collapsed: Set<String> = []
+    @State private var query = ""
     @ObservedObject private var activity = ActivityStore.shared
 
     struct DayItem: Identifiable {
@@ -29,12 +30,25 @@ struct DietHistoryList: View {
         var kcalDays: [DayItem] { items.filter(\.hasKcal) }
     }
 
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
+
+    private func matches(_ m: MealEntry) -> Bool {
+        let q = trimmedQuery
+        guard !q.isEmpty else { return true }
+        return [m.food, m.place, m.amount].contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    /// Meals matching the search (all meals when the search is empty).
+    private var matchedMeals: [MealEntry] { trimmedQuery.isEmpty ? meals : meals.filter(matches) }
+
     private var days: [DayItem] {
         let cal = Calendar.current
         let byDay = Dictionary(grouping: meals) { cal.startOfDay(for: $0.date) }
         let records = Dictionary(dayRecords.map { (cal.startOfDay(for: $0.day), $0) },
                                  uniquingKeysWith: { a, _ in a })
-        return Set(byDay.keys).sorted(by: >).map { d in
+        let shown = trimmedQuery.isEmpty ? Set(byDay.keys)
+            : Set(matchedMeals.map { cal.startOfDay(for: $0.date) })
+        return shown.sorted(by: >).map { d in
             let list = (byDay[d] ?? []).sorted { $0.date < $1.date }
             return DayItem(date: d,
                            kcal: list.reduce(0) { $0 + ($1.kcal ?? 0) },
@@ -64,17 +78,38 @@ struct DietHistoryList: View {
                                    description: Text("Add meals in the Diet tab."))
         } else {
             list
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                            prompt: "Search food, place or amount")
                 .task { await activity.refresh() }
+        }
+    }
+
+    /// "12 meals match “pizza” · avg 540 kcal"
+    @ViewBuilder
+    private var searchSummary: some View {
+        if !trimmedQuery.isEmpty {
+            let found = matchedMeals
+            let kcals = found.compactMap(\.kcal)
+            HStack {
+                Image(systemName: "magnifyingglass")
+                Text(found.isEmpty ? "No meals match “\(trimmedQuery)”."
+                     : "\(found.count) meals match “\(trimmedQuery)”"
+                        + (kcals.isEmpty ? "" : " · avg \(kcals.reduce(0, +) / kcals.count) kcal"))
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.orangeLight)
+            .listRowBackground(Theme.background)
         }
     }
 
     private var list: some View {
         List {
+            searchSummary
             ForEach(sections) { section in
                 Section {
                     if !collapsed.contains(section.id) {
                         ForEach(section.items) { d in
-                            DietDayRow(day: d, burned: activity.day(d.date).map { Int($0.activeKcal.rounded()) })
+                            DietDayRow(day: d, health: activity.day(d.date), water: d.record?.waterMl)
                                 .listRowBackground(Theme.background)
                                 .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                                 .listRowSeparatorTint(Theme.gridLine)
@@ -120,8 +155,9 @@ struct DietHistoryList: View {
 
 private struct DietDayRow: View {
     let day: DietDayListItem
-    /// Exercise calories from Health that day.
-    let burned: Int?
+    /// Exercise data from Health that day.
+    let health: ActivityStore.Day?
+    let water: Int?
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -155,9 +191,17 @@ private struct DietDayRow: View {
                     Text(String(format: "hunger %.1f", day.avgHunger))
                         .font(.caption2).foregroundStyle(Theme.secondaryText)
                 }
-                if let burned, burned > 0 {
-                    Label("\(burned) kcal burned", systemImage: "flame")
+                if let h = health, h.activeKcal > 0 {
+                    Label("\(Int(h.activeKcal.rounded())) kcal burned", systemImage: "flame")
                         .font(.caption2).foregroundStyle(Theme.normal)
+                }
+                if let h = health, h.steps > 0 {
+                    Label("\(Int(h.steps.rounded()).formatted()) steps", systemImage: "figure.walk")
+                        .font(.caption2).foregroundStyle(Theme.normal)
+                }
+                if let water, water > 0 {
+                    Label("\(water.formatted()) ml", systemImage: "drop")
+                        .font(.caption2).foregroundStyle(.cyan)
                 }
                 if let min = day.record?.exerciseMinutes, min > 0 {
                     Label("\(min) min", systemImage: "figure.run")

@@ -15,6 +15,8 @@ final class DietDay {
     var mood: Int?
     var exerciseType: String = ""
     var exerciseMinutes: Int?
+    /// Water (and other drinks) drunk that day in ml, nil = not recorded.
+    var waterMl: Int?
     /// Symptoms (itching, constipation …) or questions for the doctor.
     var notes: String = ""
 
@@ -24,7 +26,7 @@ final class DietDay {
     }
 
     var isEmpty: Bool {
-        mood == nil && exerciseType.isEmpty && exerciseMinutes == nil && notes.isEmpty
+        mood == nil && exerciseType.isEmpty && exerciseMinutes == nil && waterMl == nil && notes.isEmpty
     }
 }
 

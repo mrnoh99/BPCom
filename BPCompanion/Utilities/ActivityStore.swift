@@ -9,8 +9,16 @@ final class ActivityStore: ObservableObject {
     static let shared = ActivityStore()
 
     struct Day {
+        /// Calories burned by activity (active energy).
         var activeKcal: Double = 0
         var exerciseMinutes: Double = 0
+        var steps: Double = 0
+        /// Calories the body burns at rest (basal / resting energy).
+        var restingKcal: Double = 0
+        /// Average resting heart rate that day (bpm), 0 = none.
+        var restingHR: Double = 0
+        /// Everything burned that day: resting + active.
+        var totalKcal: Double { activeKcal + restingKcal }
     }
 
     /// Start of day → that day's totals.
@@ -19,13 +27,17 @@ final class ActivityStore: ObservableObject {
     @Published private(set) var loading = false
 
     private let store = HKHealthStore()
-    private let readTypes: Set<HKObjectType> = [HKQuantityType(.activeEnergyBurned), HKQuantityType(.appleExerciseTime)]
+    private let readTypes: Set<HKObjectType> = [
+        HKQuantityType(.activeEnergyBurned), HKQuantityType(.appleExerciseTime),
+        HKQuantityType(.basalEnergyBurned), HKQuantityType(.stepCount), HKQuantityType(.restingHeartRate)]
 
     var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
     var isEnabled: Bool { isAvailable && UserDefaults.standard.bool(forKey: SettingsKey.healthReadActivity) }
 
     /// Active calories by day, for the CSV export.
     var activeKcalByDay: [Date: Double] { days.mapValues(\.activeKcal) }
+    /// All Health activity values by day, for the CSV export.
+    var daysForExport: [Date: Day] { days }
 
     func day(_ date: Date) -> Day? { days[Calendar.current.startOfDay(for: date)] }
 
@@ -40,16 +52,44 @@ final class ActivityStore: ObservableObject {
         let from = cal.startOfDay(for: cal.date(byAdding: .day, value: -400, to: .now) ?? .now)
         async let kcal = dailySums(.activeEnergyBurned, unit: .kilocalorie(), from: from)
         async let minutes = dailySums(.appleExerciseTime, unit: .minute(), from: from)
-        let (k, m) = await (kcal, minutes)
+        async let steps = dailySums(.stepCount, unit: .count(), from: from)
+        async let resting = dailySums(.basalEnergyBurned, unit: .kilocalorie(), from: from)
+        async let hr = dailyAverages(.restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), from: from)
+        let (k, m, st, rs, h) = await (kcal, minutes, steps, resting, hr)
         var result: [Date: Day] = [:]
         for (d, v) in k { result[d, default: Day()].activeKcal = v }
         for (d, v) in m { result[d, default: Day()].exerciseMinutes = v }
+        for (d, v) in st { result[d, default: Day()].steps = v }
+        for (d, v) in rs { result[d, default: Day()].restingKcal = v }
+        for (d, v) in h { result[d, default: Day()].restingHR = v }
         days = result
     }
 
     private func requestRead() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             store.requestAuthorization(toShare: nil, read: readTypes) { _, _ in cont.resume() }
+        }
+    }
+
+    /// Average per day (resting heart rate).
+    private func dailyAverages(_ id: HKQuantityTypeIdentifier, unit: HKUnit, from: Date) async -> [Date: Double] {
+        let type = HKQuantityType(id)
+        let store = self.store
+        return await withCheckedContinuation { cont in
+            let query = HKStatisticsCollectionQuery(
+                quantityType: type,
+                quantitySamplePredicate: HKQuery.predicateForSamples(withStart: from, end: nil),
+                options: .discreteAverage,
+                anchorDate: from,
+                intervalComponents: DateComponents(day: 1))
+            query.initialResultsHandler = { _, results, _ in
+                var out: [Date: Double] = [:]
+                results?.enumerateStatistics(from: from, to: .now) { stats, _ in
+                    if let v = stats.averageQuantity()?.doubleValue(for: unit) { out[stats.startDate] = v }
+                }
+                cont.resume(returning: out)
+            }
+            store.execute(query)
         }
     }
 

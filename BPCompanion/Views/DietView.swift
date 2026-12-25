@@ -22,6 +22,7 @@ struct DietView: View {
     // Local copies of the day's text so typing never fights the database refresh.
     @State private var exerciseTypeText = ""
     @State private var exerciseMinutesText = ""
+    @State private var showGallery = false
     @State private var notesText = ""
     @State private var kcalGoalText = ""
     @AppStorage(SettingsKey.dailyKcalGoal) private var kcalGoal = 0
@@ -55,6 +56,9 @@ struct DietView: View {
                     exerciseSection
                     Theme.separator.frame(height: 4)
 
+                    waterSection
+                    Theme.separator.frame(height: 4)
+
                     notesSection
 
                     kcalGoalSection
@@ -70,6 +74,12 @@ struct DietView: View {
             .navigationTitle("Diet")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showGallery = true } label: {
+                        Image(systemName: "photo.on.rectangle").font(.title3)
+                    }
+                    .accessibilityLabel("Meal photos")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: {
                         Image(systemName: "plus.circle").font(.title2)
@@ -78,6 +88,7 @@ struct DietView: View {
                 }
             }
             .orangeNavigationBar()
+            .sheet(isPresented: $showGallery) { MealGalleryView() }
             .sheet(isPresented: $showAdd) {
                 MealEntryView(day: day, editing: nil, previous: meals.last, onDelete: nil)
             }
@@ -403,23 +414,35 @@ struct DietView: View {
         }
     }
 
-    /// Exercise calories and minutes recorded in Apple Health (Apple Watch / iPhone) that day.
+    /// Exercise calories, minutes, steps and resting energy recorded in Apple Health that day.
     @ViewBuilder
     private var healthActivityLines: some View {
         if activity.isEnabled {
             VStack(alignment: .leading, spacing: 6) {
-                if let a = activity.day(day), a.activeKcal > 0 || a.exerciseMinutes > 0 {
-                    let burned = Int(a.activeKcal.rounded())
+                if let a = activity.day(day), a.totalKcal > 0 || a.exerciseMinutes > 0 || a.steps > 0 {
+                    let active = Int(a.activeKcal.rounded())
+                    let resting = Int(a.restingKcal.rounded())
+                    let total = active + resting
                     let minutes = Int(a.exerciseMinutes.rounded())
                     HStack(spacing: 6) {
                         Image(systemName: "flame.fill").foregroundStyle(Theme.normal)
-                        Text("\(burned) kcal burned").fontWeight(.semibold)
+                        Text("\(active) kcal burned").fontWeight(.semibold)
                         Text("· \(minutes) min exercise · Health").foregroundStyle(Theme.secondaryText)
                     }
                     .font(.subheadline)
+                    HStack(spacing: 14) {
+                        if a.steps > 0 { Label("\(Int(a.steps.rounded()).formatted()) steps", systemImage: "figure.walk") }
+                        if a.restingHR > 0 { Label("resting \(Int(a.restingHR.rounded())) bpm", systemImage: "heart") }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+                    if resting > 0 {
+                        Text("Resting \(resting) + active \(active) = \(total) kcal burned in total")
+                            .font(.footnote).foregroundStyle(Theme.secondaryText)
+                    }
                     if totalKcal > 0 {
-                        let net = totalKcal - burned
-                        Text("Eaten \(totalKcal) − burned \(burned) = \(net) kcal net")
+                        let net = totalKcal - (resting > 0 ? total : active)
+                        Text("Eaten \(totalKcal) − burned \(resting > 0 ? total : active) = \(net) kcal net")
                             .font(.footnote)
                             .foregroundStyle(net > 0 ? Theme.elevated : Theme.normal)
                     }
@@ -429,7 +452,7 @@ struct DietView: View {
                             .buttonStyle(.borderless)
                     }
                 } else if activity.loaded {
-                    Text("No exercise calories from Health for this day. Allow Active Energy under Health › Sharing › BP Companion.")
+                    Text("No exercise data from Health for this day. Allow Active Energy, Steps and the other items under Health › Sharing › BP Companion.")
                         .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
                 }
@@ -438,6 +461,47 @@ struct DietView: View {
             .padding(.bottom, 12)
         }
     }
+
+    // MARK: Water
+
+    private static let cupMl = 250
+
+    /// Water counter: one tap = one cup (250 ml). Goal from Settings-free default 2,000 ml.
+    private var waterSection: some View {
+        let ml = record?.waterMl ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("WATER")
+            HStack(spacing: 12) {
+                Button {
+                    let r = ensureRecord()
+                    let v = max((r.waterMl ?? 0) - Self.cupMl, 0)
+                    r.waterMl = v == 0 ? nil : v
+                } label: { Image(systemName: "minus.circle").font(.title2) }
+                .buttonStyle(.borderless)
+                .disabled(ml == 0)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(ml.formatted()) ml")
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                    Text("\(String(format: "%.1f", Double(ml) / Double(Self.cupMl))) cups · goal \(Self.waterGoalMl.formatted()) ml")
+                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                }
+                Spacer()
+                Button {
+                    let r = ensureRecord()
+                    r.waterMl = (r.waterMl ?? 0) + Self.cupMl
+                } label: { Label("1 cup", systemImage: "plus.circle.fill") }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.orange)
+            }
+            ProgressView(value: min(Double(ml) / Double(Self.waterGoalMl), 1))
+                .tint(ml >= Self.waterGoalMl ? Theme.normal : Theme.orange)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+    }
+
+    private static let waterGoalMl = 2000
 
     // MARK: Symptoms / questions
 
@@ -1198,7 +1262,7 @@ struct DietExportView: View {
     }
 
     private var inRange: Int {
-        CSV.exportDiet(meals: meals, days: days, from: from, to: to, activeKcal: ActivityStore.shared.activeKcalByDay).count
+        CSV.exportDiet(meals: meals, days: days, from: from, to: to, health: ActivityStore.shared.daysForExport).count
     }
 
     var body: some View {
@@ -1212,7 +1276,7 @@ struct DietExportView: View {
                     Text("\(inRange) rows in this period")
                         .foregroundStyle(.secondary)
                     Button {
-                        let result = CSV.exportDiet(meals: meals, days: days, from: from, to: to, activeKcal: ActivityStore.shared.activeKcalByDay)
+                        let result = CSV.exportDiet(meals: meals, days: days, from: from, to: to, health: ActivityStore.shared.daysForExport)
                         document = CSVDocument(text: result.text)
                         showExporter = true
                     } label: {
