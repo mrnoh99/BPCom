@@ -212,7 +212,36 @@ enum AIError: LocalizedError {
 protocol AIProvider {
     /// The model's raw text reply.
     /// `jpeg` is nil when only a text description is analysed.
-    func read(jpeg: Data?, prompt: String) async throws -> String
+    func read(jpeg: Data?, prompt: String, format: AIReplyFormat) async throws -> String
+}
+
+extension AIProvider {
+    /// Food analysis (the original use).
+    func read(jpeg: Data?, prompt: String) async throws -> String {
+        try await read(jpeg: jpeg, prompt: prompt, format: .food)
+    }
+}
+
+/// What JSON the AI should answer with: the plain-text instruction and the schema for
+/// providers that support structured output.
+struct AIReplyFormat {
+    let suffix: String
+    let schema: [String: Any]
+
+    static let food = AIReplyFormat(suffix: AIFoodAnalyzer.jsonSuffix, schema: AIFoodAnalyzer.schema)
+
+    static let bloodPressure = AIReplyFormat(
+        suffix: "\nReply with only a JSON object with the integer keys systolic, diastolic, pulse (0 if not visible).",
+        schema: [
+            "type": "object",
+            "properties": [
+                "systolic": ["type": "integer"],
+                "diastolic": ["type": "integer"],
+                "pulse": ["type": "integer"],
+            ],
+            "required": ["systolic", "diastolic", "pulse"],
+            "additionalProperties": false,
+        ])
 }
 
 enum AIProviderFactory {
@@ -409,24 +438,24 @@ struct ClaudeProvider: AIProvider {
     let apiKey: String
     let model: String
 
-    func read(jpeg: Data?, prompt: String) async throws -> String {
+    func read(jpeg: Data?, prompt: String, format: AIReplyFormat) async throws -> String {
         do {
-            return try await call(jpeg, prompt: prompt, structured: true)
+            return try await call(jpeg, prompt: prompt, format: format, structured: true)
         } catch AIError.http(let code, _, _) where code == 400 {
             // A model that rejects the structured-output option: ask for plain JSON instead.
-            return try await call(jpeg, prompt: prompt, structured: false)
+            return try await call(jpeg, prompt: prompt, format: format, structured: false)
         }
     }
 
-    private func call(_ jpeg: Data?, prompt: String, structured: Bool) async throws -> String {
+    private func call(_ jpeg: Data?, prompt: String, format: AIReplyFormat, structured: Bool) async throws -> String {
         var content: [[String: Any]] = []
         if let jpeg {
             content.append(["type": "image",
                             "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
         }
-        content.append(["type": "text", "text": structured ? prompt : prompt + AIFoodAnalyzer.jsonSuffix])
+        content.append(["type": "text", "text": structured ? prompt : prompt + format.suffix])
         var output: [String: Any] = ["effort": "low"]
-        if structured { output["format"] = ["type": "json_schema", "schema": AIFoodAnalyzer.schema] }
+        if structured { output["format"] = ["type": "json_schema", "schema": format.schema] }
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 4096,
@@ -462,8 +491,8 @@ struct OpenAICompatibleProvider: AIProvider {
     let model: String
     let endpoint: URL
 
-    func read(jpeg: Data?, prompt: String) async throws -> String {
-        var content: [[String: Any]] = [["type": "text", "text": prompt + AIFoodAnalyzer.jsonSuffix]]
+    func read(jpeg: Data?, prompt: String, format: AIReplyFormat) async throws -> String {
+        var content: [[String: Any]] = [["type": "text", "text": prompt + format.suffix]]
         if let jpeg {
             content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())"]])
         }
@@ -491,11 +520,11 @@ struct GeminiProvider: AIProvider {
     let apiKey: String
     let model: String
 
-    func read(jpeg: Data?, prompt: String) async throws -> String {
+    func read(jpeg: Data?, prompt: String, format: AIReplyFormat) async throws -> String {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw AIError.network("invalid model name")
         }
-        var parts: [[String: Any]] = [["text": prompt + AIFoodAnalyzer.jsonSuffix]]
+        var parts: [[String: Any]] = [["text": prompt + format.suffix]]
         if let jpeg {
             parts.append(["inline_data": ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
         }

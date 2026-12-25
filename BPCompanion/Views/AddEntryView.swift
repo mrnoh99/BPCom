@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import PhotosUI
 
 /// "+" screen: Basic (BP / pulse / date) and Note tabs.
 /// Body weight is not entered here — it comes from Apple Health (e.g. YUNMAI) in Reports › Weight.
@@ -25,6 +26,16 @@ struct AddEntryView: View {
     @State private var fetchingWatch = false
     @State private var date: Date
     @State private var drug: Bool
+
+    // Reading the monitor display from a photo
+    @State private var showScanCamera = false
+    @State private var showScanPhotos = false
+    @State private var scanItem: PhotosPickerItem?
+    @State private var scanBusy = false
+    @State private var scanMessage: String?
+    @State private var scanError = false
+    @State private var scanJPEG: Data?
+    @State private var confirmScanAI = false
 
     @State private var note: String
     @State private var starred: Bool
@@ -91,6 +102,31 @@ struct AddEntryView: View {
             }
         }
         .presentationBackground(Theme.orangeDeep)
+        .fullScreenCover(isPresented: $showScanCamera) {
+            CameraPicker { image in Task { await scanMonitor(image) } }
+                .ignoresSafeArea()
+        }
+        .photosPicker(isPresented: $showScanPhotos, selection: $scanItem, matching: .images)
+        .onChange(of: scanItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    await scanMonitor(image)
+                }
+                scanItem = nil
+            }
+        }
+        .confirmationDialog("Send this photo to an AI service?", isPresented: $confirmScanAI,
+                            titleVisibility: .visible) {
+            Button("Send") {
+                UserDefaults.standard.set(true, forKey: AIFoodAnalyzer.consentKey)
+                Task { await readMonitorWithAI() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The photo of the monitor is sent over the internet to the AI service(s) you set up in Settings to read the numbers. Nothing else is sent.")
+        }
         .task {
             // New entry: take the Apple Watch heart rate of the last 10 minutes, if any.
             if editing == nil { await fetchWatchPulse(auto: true) }
@@ -169,6 +205,8 @@ struct AddEntryView: View {
                 .padding(.vertical, 30)
             }
 
+            scanArea
+
             HStack {
                 pickerModeToggle
                 Spacer()
@@ -203,6 +241,93 @@ struct AddEntryView: View {
                 }
             }
         }
+    }
+
+    // MARK: Read the monitor from a photo
+
+    /// "Scan monitor" menu plus the result line.
+    private var scanArea: some View {
+        VStack(spacing: 6) {
+            Menu {
+                Button { showScanCamera = true } label: { Label("Take Photo", systemImage: "camera") }
+                    .disabled(!CameraPicker.isAvailable)
+                Button { showScanPhotos = true } label: { Label("Choose Photo", systemImage: "photo") }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: scanBusy ? "hourglass" : "camera.viewfinder")
+                    Text(scanBusy ? "Reading…" : "Read from monitor photo")
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(.white.opacity(0.25)))
+                .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
+            }
+            .disabled(scanBusy)
+            if let scanMessage {
+                Text(scanMessage)
+                    .font(.caption)
+                    .foregroundStyle(scanError ? Color.yellow : .white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+            }
+            if scanJPEG != nil, !scanBusy {
+                Button {
+                    if UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
+                        Task { await readMonitorWithAI() }
+                    } else {
+                        confirmScanAI = true
+                    }
+                } label: {
+                    Label("Read with AI instead", systemImage: "sparkles").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .underline()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+    }
+
+    /// Reads the photo on the device and fills the wheels; the numbers are always to be checked.
+    private func scanMonitor(_ image: UIImage) async {
+        scanBusy = true
+        scanError = false
+        scanMessage = nil
+        scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
+        defer { scanBusy = false }
+        if let r = await BPMonitorScanner.scan(image.resized(maxSide: 1600)) {
+            apply(r, via: "Read from the photo")
+        } else {
+            scanError = true
+            scanMessage = "Could not read the numbers. Retake the photo straight on without glare, or tap “Read with AI instead”."
+        }
+    }
+
+    private func readMonitorWithAI() async {
+        guard let jpeg = scanJPEG else { return }
+        guard AIProviderChain.hasAnyConfiguredProvider() else {
+            scanError = true
+            scanMessage = AIError.noKey.localizedDescription
+            return
+        }
+        scanBusy = true
+        scanError = false
+        defer { scanBusy = false }
+        do {
+            let (r, provider, isFallback) = try await AIBPAnalyzer.analyze(jpeg: jpeg)
+            apply(r, via: isFallback ? "Read by \(provider.shortName) (backup)" : "Read by \(provider.shortName)")
+        } catch {
+            scanError = true
+            scanMessage = error.localizedDescription
+        }
+    }
+
+    private func apply(_ r: BPMonitorReading, via source: String) {
+        systolic = r.systolic
+        diastolic = r.diastolic
+        if let p = r.pulse { pulse = p; watchPulseDate = nil }
+        basicPicker = .values
+        scanMessage = "\(source): \(r.text). Check the numbers against the monitor, then Save."
     }
 
     private var pickerModeToggle: some View {
