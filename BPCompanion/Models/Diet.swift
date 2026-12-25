@@ -49,12 +49,16 @@ final class MealEntry {
     /// How much of the food (the photographed or listed amount) was actually eaten, in percent.
     /// nil = all of it. Calories and nutrition above are already the eaten share.
     var portionPercent: Int?
+    /// How many of the item (3 dumplings, 2 slices …): the per-item calories and nutrition
+    /// are multiplied by this. nil = 1. Calories and nutrition above already include it.
+    var count: Int?
     /// Small JPEG of the meal (kept out of the main store, synced as an iCloud asset).
     @Attribute(.externalStorage) var photo: Data?
 
     init(date: Date, place: String = "", food: String = "", amount: String = "",
          hunger: Int = 3, kcal: Int? = nil, carbsG: Int? = nil, proteinG: Int? = nil,
-         fatG: Int? = nil, sodiumMg: Int? = nil, portionPercent: Int? = nil, photo: Data? = nil) {
+         fatG: Int? = nil, sodiumMg: Int? = nil, portionPercent: Int? = nil, count: Int? = nil,
+         photo: Data? = nil) {
         self.id = UUID()
         self.date = date
         self.place = place
@@ -67,6 +71,7 @@ final class MealEntry {
         self.fatG = fatG
         self.sodiumMg = sodiumMg
         self.portionPercent = portionPercent
+        self.count = count
         self.photo = photo
     }
 }
@@ -75,9 +80,15 @@ extension MealEntry {
     /// Portion eaten in percent (100 = all).
     var portion: Int { max(portionPercent ?? 100, 1) }
 
-    /// The value for the whole amount, from a value for the eaten share.
+    /// Number of items (1 = a single one).
+    var quantity: Int { max(count ?? 1, 1) }
+
+    /// Eaten share × count in percent (3 items, half eaten = 150).
+    var multiplier: Int { portion * quantity }
+
+    /// The value for ONE whole item, from a saved value (which includes count and portion).
     func whole(_ eaten: Int?) -> Int? {
-        eaten.map { ($0 * 100 + portion / 2) / portion }
+        eaten.map { ($0 * 100 + multiplier / 2) / multiplier }
     }
 }
 

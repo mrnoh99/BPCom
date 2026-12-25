@@ -129,3 +129,9 @@ tools/make_icon.py          앱 아이콘 생성 스크립트 (Pillow)
 - Diet 탭 Exercise: 그날의 "○○ kcal burned · ○○ min exercise", "Eaten − burned = net", 운동 시간 칸이 비었으면 "Use ○○ min from Health" 버튼.
 - Reports › Diet: Summary 타일(하루 평균 소모), Calories 페이지 **EATEN vs BURNED** 막대 그래프와 평균 순칼로리, Analysis 문장. History › Diet 행에 소모 칼로리, 건강 리포트 PDF 와 식사 CSV(`Active Energy from Health (kcal)` 열)에도 포함.
 - 권한을 거부했거나 기록이 없으면 안내 문구만 나옵니다(읽기 권한은 앱이 거부 여부를 알 수 없습니다).
+
+## 개수 곱하기 (Count)
+
+- Diet › Add Meal 의 **Count**(× 1…99): 만두 3개, 조각 2개처럼 **한 개 기준**으로 칼로리·영양을 입력하면 개수만큼 곱해 저장합니다. 먹은 양(%)과 함께 쓰면 한 개 × 개수 × 비율로 계산합니다(예: 4개 중 절반 = ×4 × 50%).
+- 입력 칸에는 항상 한 개 기준 값이 보이고(수정 화면도 동일), 목록에는 "× 3", CSV 에는 `Count` 열, 백업·iCloud 동기화에도 포함됩니다. 최근 음식·즐겨찾기·복사는 한 개 기준으로 불러옵니다.
+- 저장 필드 `count`(선택값)가 추가됩니다. TestFlight 배포 시에는 CloudKit Production 스키마 배포가 필요합니다.
