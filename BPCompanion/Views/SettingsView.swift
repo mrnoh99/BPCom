@@ -221,7 +221,7 @@ struct SettingsView: View {
                         }
                         .tint(Theme.orange)
                         .onChange(of: healthReadActivity) { _, on in
-                            if on { Task { await ActivityStore.shared.refresh() } }
+                            if on { Task { await ActivityStore.shared.refresh(force: true) } }
                         }
                         if healthReadBody && !bodyStore.allSources.isEmpty {
                             DisclosureGroup("Body Data Sources", isExpanded: $sourcesExpanded) {

@@ -27,6 +27,7 @@ final class ActivityStore: ObservableObject {
     @Published private(set) var loading = false
 
     private let store = HKHealthStore()
+    private var lastRead: Date?
     private let readTypes: Set<HKObjectType> = [
         HKQuantityType(.activeEnergyBurned), HKQuantityType(.appleExerciseTime),
         HKQuantityType(.basalEnergyBurned), HKQuantityType(.stepCount), HKQuantityType(.restingHeartRate)]
@@ -43,8 +44,11 @@ final class ActivityStore: ObservableObject {
 
     /// Asks for permission the first time (the system shows its sheet once), then reads the
     /// last 13 months.
-    func refresh() async {
+    func refresh(force: Bool = false) async {
         guard isEnabled, !loading else { return }
+        // Several screens ask when they appear: read from Health at most every 30 seconds.
+        if !force, let last = lastRead, Date.now.timeIntervalSince(last) < 30 { return }
+        lastRead = .now
         loading = true
         defer { loading = false; loaded = true }
         await requestRead()
