@@ -203,10 +203,10 @@ final class BodyStore: ObservableObject {
 
     /// Two records within this many minutes are the same weigh-in (Health and the YUNMAI
     /// database stamp the same measurement a few seconds apart, sometimes across a minute).
-    static let sameWeighInMinutes = 3
+    nonisolated static let sameWeighInMinutes = 3
 
     /// The minute in `set` that is the same weigh-in as `minute` (exact first, then nearest).
-    static func matchingMinute(_ minute: Int, in set: Set<Int>) -> Int? {
+    nonisolated static func matchingMinute(_ minute: Int, in set: Set<Int>) -> Int? {
         if set.contains(minute) { return minute }
         for d in 1...sameWeighInMinutes {
             if set.contains(minute - d) { return minute - d }
