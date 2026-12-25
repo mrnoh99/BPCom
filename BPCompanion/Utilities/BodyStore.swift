@@ -201,8 +201,24 @@ final class BodyStore: ObservableObject {
 
     static func minute(_ d: Date) -> Int { Int(d.timeIntervalSince1970 / 60) }
 
+    /// Two records within this many minutes are the same weigh-in (Health and the YUNMAI
+    /// database stamp the same measurement a few seconds apart, sometimes across a minute).
+    static let sameWeighInMinutes = 3
+
+    /// The minute in `set` that is the same weigh-in as `minute` (exact first, then nearest).
+    static func matchingMinute(_ minute: Int, in set: Set<Int>) -> Int? {
+        if set.contains(minute) { return minute }
+        for d in 1...sameWeighInMinutes {
+            if set.contains(minute - d) { return minute - d }
+            if set.contains(minute + d) { return minute + d }
+        }
+        return nil
+    }
+
     private func loadImported() {
         guard let context else { return }
+        // Two devices importing the same file (iCloud) can leave doubles: merge them first.
+        YunmaiImport.removeDuplicates(in: context)
         let all = (try? context.fetch(FetchDescriptor<BodyRecord>(sortBy: [SortDescriptor(\.date)]))) ?? []
         imported = all.map(Imported.init)
     }
@@ -280,12 +296,22 @@ final class BodyStore: ObservableObject {
         // Imported YUNMAI weigh-ins fill in what Health doesn't have (same minute = same
         // weigh-in, Health's value kept), e.g. the years YUNMAI never sent to Health.
         let imp = imported.filter { !excluded.contains($0.source) }
-        extrasByMinute = Dictionary(imp.map { (Self.minute($0.date), $0) }, uniquingKeysWith: { a, _ in a })
+        // An imported weigh-in that Health already has (same minute, give or take a few) takes
+        // Health's minute, so the two are one row and nothing is counted twice.
+        let healthAll = Set(result.values.flatMap { $0.map { Self.minute($0.date) } })
+        func snapped(_ r: Imported) -> (minute: Int, date: Date) {
+            let m = Self.minute(r.date)
+            guard let h = Self.matchingMinute(m, in: healthAll) else { return (m, r.date) }
+            return (h, Date(timeIntervalSince1970: Double(h * 60)))
+        }
+        extrasByMinute = Dictionary(imp.map { (snapped($0).minute, $0) }, uniquingKeysWith: { a, _ in a })
         func addImported(_ m: Metric, _ value: (Imported) -> Double?) {
             let have = Set((result[m] ?? []).map { Self.minute($0.date) })
+            var used = Set<Int>()
             let more = imp.compactMap { r -> Sample? in
-                guard let v = value(r), !have.contains(Self.minute(r.date)) else { return nil }
-                return Sample(id: r.id, date: r.date, value: v, source: r.source)
+                let s = snapped(r)
+                guard let v = value(r), !have.contains(s.minute), used.insert(s.minute).inserted else { return nil }
+                return Sample(id: r.id, date: s.date, value: v, source: r.source)
             }
             if !more.isEmpty { result[m] = ((result[m] ?? []) + more).sorted { $0.date < $1.date } }
         }
@@ -305,7 +331,7 @@ final class BodyStore: ObservableObject {
         let healthHeights = rawHeights.filter { !excluded.contains($0.source) }
         let haveH = Set(healthHeights.map { Self.minute($0.date) })
         let importedHeights = imp.compactMap { r -> Sample? in
-            guard let h = r.height, !haveH.contains(Self.minute(r.date)) else { return nil }
+            guard let h = r.height, Self.matchingMinute(Self.minute(r.date), in: haveH) == nil else { return nil }
             return Sample(id: r.id, date: r.date, value: h, source: r.source)
         }
         heights = (healthHeights + importedHeights).sorted { $0.date < $1.date }

@@ -315,6 +315,9 @@ final class HealthSync: ObservableObject {
         for r in records {
             let minute = BodyStore.minute(r.date)
             var wroteAny = false
+            func has(_ m: BodyStore.Metric) -> Bool {
+                BodyStore.matchingMinute(minute, in: have[m] ?? []) != nil
+            }
             func add(_ type: HKQuantityType, _ unit: HKUnit, _ value: Double?, _ tag: String, skip: Bool) {
                 guard let value, value > 0, !skip,
                       store.authorizationStatus(for: type) == .sharingAuthorized else { return }
@@ -326,15 +329,15 @@ final class HealthSync: ObservableObject {
                 wroteAny = true
             }
             add(HKQuantityType(.bodyMass), .gramUnit(with: .kilo), r.weight, "kg",
-                skip: have[.weight]?.contains(minute) == true)
+                skip: has(.weight))
             add(HKQuantityType(.bodyMassIndex), .count(), r.bmi, "bmi",
-                skip: have[.bmi]?.contains(minute) == true)
+                skip: has(.bmi))
             add(HKQuantityType(.bodyFatPercentage), .percent(), r.bodyFat.map { $0 / 100 }, "fat",
-                skip: have[.bodyFat]?.contains(minute) == true)
+                skip: has(.bodyFat))
             add(HKQuantityType(.leanBodyMass), .gramUnit(with: .kilo), r.leanMass, "lean",
-                skip: have[.leanMass]?.contains(minute) == true)
+                skip: has(.leanMass))
             add(HKQuantityType(.height), .meterUnit(with: .centi), r.height, "cm",
-                skip: haveHeight.contains(minute))
+                skip: BodyStore.matchingMinute(minute, in: haveHeight) != nil)
             if wroteAny { written += 1 }
         }
 
