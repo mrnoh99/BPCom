@@ -8,6 +8,7 @@ struct HistoryView: View {
 
     @State private var editMode: EditMode = .inactive
     @State private var collapsed: Set<String> = []
+    @State private var showCalendar = false
     @State private var showAdd = false
     @State private var editing: Reading?
 
@@ -80,8 +81,12 @@ struct HistoryView: View {
                     .accessibilityLabel(editMode.isEditing ? "Done" : "Edit")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     if mode == .bp {
+                        Button { showCalendar = true } label: {
+                            Image(systemName: "calendar").font(.title3)
+                        }
+                        .accessibilityLabel("Measurement calendar")
                         Button { showAdd = true } label: {
                             Image(systemName: "plus.circle").font(.title2)
                         }
@@ -93,6 +98,9 @@ struct HistoryView: View {
             .environment(\.editMode, $editMode)
             .sheet(isPresented: $showAdd) {
                 AddEntryView(editing: nil, template: readings.first)
+            }
+            .sheet(isPresented: $showCalendar) {
+                MeasurementCalendarView(readings: readings)
             }
             .sheet(item: $editing) { r in
                 AddEntryView(editing: r, template: nil)

@@ -399,7 +399,7 @@ struct SettingsView: View {
         let body = CSV.exportBody()
         let meals = (try? context.fetch(FetchDescriptor<MealEntry>())) ?? []
         let days = (try? context.fetch(FetchDescriptor<DietDay>())) ?? []
-        let diet = CSV.exportDiet(meals: meals, days: days, activeKcal: ActivityStore.shared.activeKcalByDay)
+        let diet = CSV.exportDiet(meals: meals, days: days, health: ActivityStore.shared.daysForExport)
         exportDoc = ExportDocument(.folder([
             "BloodPressure_Data_\(day).csv": CSV.export(readings),
             "Body_Data_\(day).csv": body.text,

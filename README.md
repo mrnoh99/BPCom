@@ -135,3 +135,13 @@ tools/make_icon.py          앱 아이콘 생성 스크립트 (Pillow)
 - Diet › Add Meal 의 **Count**(× 1…99): 만두 3개, 조각 2개처럼 **한 개 기준**으로 칼로리·영양을 입력하면 개수만큼 곱해 저장합니다. 먹은 양(%)과 함께 쓰면 한 개 × 개수 × 비율로 계산합니다(예: 4개 중 절반 = ×4 × 50%).
 - 입력 칸에는 항상 한 개 기준 값이 보이고(수정 화면도 동일), 목록에는 "× 3", CSV 에는 `Count` 열, 백업·iCloud 동기화에도 포함됩니다. 최근 음식·즐겨찾기·복사는 한 개 기준으로 불러옵니다.
 - 저장 필드 `count`(선택값)가 추가됩니다. TestFlight 배포 시에는 CloudKit Production 스키마 배포가 필요합니다.
+
+## 걸음 수·휴식 에너지·수분·달력·검색·사진 모아보기·위젯
+
+- **건강 앱 확장**: 활동 에너지 외에 **걸음 수, 휴식 에너지(기초대사), 안정 시 심박**도 읽습니다(Settings › Apple Health › Read Exercise Calories 하나로 켜고 끔). 처음 한 번 권한 창이 다시 뜹니다. Diet 탭 Exercise 아래에 "걸음 수·안정 시 심박·휴식+활동=총 소모·순 칼로리"가 나오고, History › Diet 행, Reports › Diet(Burned 타일은 이제 **휴식+활동 총 소모**, Steps/Water 타일, 섭취 vs 소모 그래프, 걸음 7,000 보다 많은 날/물 1,500 ml 보다 많은 날의 평균 수축기 혈압 비교), 식사 CSV(`Resting Energy`, `Steps`, `Resting Heart Rate` 열)에 들어갑니다.
+- **수분(Water)**: Diet 탭의 WATER — 한 번에 1컵(250 ml), 목표 2,000 ml 진행 막대. 저장 필드 `waterMl`(선택값)이 하루 기록에 추가되며 백업·CSV·History·Reports 에 포함됩니다.
+- **측정 달력**: History › Blood Pressure 오른쪽 위 달력 버튼. 날마다 아침(정오 전)·저녁 점으로 측정/누락을 보여 주고 그 달의 완전/일부/누락 일수와 연속 측정일을 표시합니다(첫 기록 이전 날은 누락으로 세지 않음).
+- **음식 검색**: History › Diet 의 검색창 — 음식·장소·양으로 찾고 "N meals match · 평균 kcal" 요약을 보여 줍니다.
+- **사진 모아보기**: Diet 탭 왼쪽 위 버튼 — 식사 사진을 월별 격자로, 눌러서 해당 식사를 열어 수정.
+- **홈 화면 위젯**: 앱이 App Group(`group.com.jaisungnoh.BPCompanion`)에 최신 혈압과 오늘 칼로리·수분 요약을 씁니다. 위젯 확장 타깃과 App Group 은 Xcode 에서 한 번 추가해야 합니다 — `BPCompanionWidget/README.md` 참고.
+- **단위 테스트**: `BPCompanionTests/README.md` 의 3단계로 Xcode 에 연결.

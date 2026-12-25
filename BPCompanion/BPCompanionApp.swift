@@ -63,7 +63,11 @@ struct BPCompanionApp: App {
         }
         .modelContainer(container)
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background || phase == .inactive {
+                WidgetSnapshotWriter.update(context: container.mainContext)
+            }
             if phase == .active {
+                WidgetSnapshotWriter.update(context: container.mainContext)
                 sync.refreshAccount()
                 // A few seconds after launch, so the safety copy never delays the first screen.
                 Task { @MainActor in
