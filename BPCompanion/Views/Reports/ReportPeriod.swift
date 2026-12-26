@@ -24,10 +24,24 @@ enum TimeFilter: String, CaseIterable, Identifiable {
 struct ReportPeriod: Equatable {
     var kind: PeriodKind = .week
     var anchor: Date = Calendar.current.startOfDay(for: .now)
-    var customFrom: Date = Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: .now))!
+    var customFrom: Date = ReportPeriod.defaultCustomStart
     var customTo: Date = Calendar.current.startOfDay(for: .now)
 
     private var cal: Calendar { .current }
+
+    /// Where the Custom period starts until it is changed: 2026-12-21 at first, then the start
+    /// date chosen last time (kept across launches), never after today.
+    static let customStartKey = "reportCustomStart"
+    static var defaultCustomStart: Date {
+        let cal = Calendar.current
+        let first = cal.date(from: DateComponents(year: 2026, month: 12, day: 21)) ?? cal.startOfDay(for: .now)
+        let saved = (UserDefaults.standard.object(forKey: customStartKey) as? Date) ?? first
+        return min(cal.startOfDay(for: saved), cal.startOfDay(for: .now))
+    }
+
+    static func rememberCustomStart(_ date: Date) {
+        UserDefaults.standard.set(Calendar.current.startOfDay(for: date), forKey: customStartKey)
+    }
 
     /// First day (start of day) of the window.
     var from: Date {

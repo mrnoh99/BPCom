@@ -330,6 +330,7 @@ struct CustomRangeSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         period.setCustom(from: from, to: to)
+                        ReportPeriod.rememberCustomStart(from)   // next time Custom starts here
                         dismiss()
                     }
                 }
