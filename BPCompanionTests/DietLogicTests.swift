@@ -163,7 +163,11 @@ final class DietLogicTests: XCTestCase {
         XCTAssertEqual(BPMonitorScanner.pick([128, 82, 64]), BPMonitorReading(systolic: 128, diastolic: 82, pulse: 64))
         // A stray number before the pair is skipped.
         XCTAssertEqual(BPMonitorScanner.pick([12, 135, 88]), BPMonitorReading(systolic: 135, diastolic: 88, pulse: nil))
-        XCTAssertNil(BPMonitorScanner.pick([82, 128]))   // diastolic above systolic
+        // Unusual order: the larger number is still systolic.
+        XCTAssertEqual(BPMonitorScanner.pick([82, 128])?.systolic, 128)
+        XCTAssertEqual(BPMonitorScanner.numbers(in: "I28"), [128])
+        XCTAssertEqual(BPMonitorScanner.numbers(in: "SYS 120 DIA 80"), [120, 80])
+        XCTAssertEqual(BPMonitorScanner.numbers(in: "mmHg"), [])
         XCTAssertNil(BPMonitorScanner.pick([120]))
     }
 
@@ -172,5 +176,14 @@ final class DietLogicTests: XCTestCase {
                        BPMonitorReading(systolic: 131, diastolic: 79, pulse: 70))
         XCTAssertNil(AIBPAnalyzer.parse("{\"systolic\":0,\"diastolic\":0,\"pulse\":0}"))
         XCTAssertEqual(AIBPAnalyzer.parse("```json\n{\"systolic\":120,\"diastolic\":80,\"pulse\":0}\n```")?.pulse, nil)
+    }
+
+    func testSevenSegmentRowsToReading() {
+        // 117 / 88 / 74 as the reader returns it from the Omron display.
+        let r = SevenSegmentReader.reading(from: [[1, 1, 7], [8, 8], [7, 4]])
+        XCTAssertEqual(r, BPMonitorReading(systolic: 117, diastolic: 88, pulse: 74))
+        // A digit that could not be decoded, or an implausible pair, gives nothing.
+        XCTAssertNil(SevenSegmentReader.reading(from: [[1, nil, 7], [8, 8], [7, 4]]))
+        XCTAssertNil(SevenSegmentReader.reading(from: [[1, 1], [8, 1], [7, 4]]))
     }
 }

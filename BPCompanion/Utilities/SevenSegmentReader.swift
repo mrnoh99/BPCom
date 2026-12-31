@@ -1,0 +1,266 @@
+import CoreGraphics
+import Foundation
+
+/// Reads the seven-segment digits of a home blood-pressure monitor straight from the pixels.
+/// Text recognition (Vision) is built for letters and often cannot read these bar-shaped digits,
+/// so this finds the dark digit rows, cuts each digit apart and checks which of its seven bars are
+/// dark. It runs on a crop that holds the display: several crops and slants are tried and the
+/// most frequent plausible answer wins (see `BPMonitorScanner`). Nothing leaves the phone.
+enum SevenSegmentReader {
+    /// A grey picture, one Float (0…255) per pixel.
+    private struct Grid {
+        var w: Int
+        var h: Int
+        var v: [Float]
+    }
+
+    /// Row of digits left to right; nil = a digit that could not be decoded.
+    typealias Row = [Int?]
+
+    // MARK: Public
+
+    /// The rows of digits (top to bottom) found in `image`, with the digits slanted back by `skew`
+    /// (seven-segment displays are italic).
+    static func rows(in image: CGImage, skew: Double) -> [Row] {
+        guard var grid = grey(image, height: 260) else { return [] }
+        let mask = darkMask(&grid)
+        return decode(mask: mask, w: grid.w, h: grid.h, skew: skew)
+    }
+
+    /// The most frequent plausible reading over the given crops (each tried at two slants), or nil.
+    /// Stops early once one answer clearly leads.
+    static func vote(_ crops: [CGImage]) -> BPMonitorReading? {
+        var counts: [BPMonitorReading: Int] = [:]
+        for crop in crops {
+            for skew in [0.07, 0.12] {
+                if let r = reading(from: rows(in: crop, skew: skew)) {
+                    counts[r, default: 0] += 1
+                }
+            }
+            let ranked = counts.sorted { $0.value > $1.value }
+            if let best = ranked.first, best.value >= 3, best.value >= 2 * (ranked.dropFirst().first?.value ?? 0) {
+                return best.key
+            }
+        }
+        let ranked = counts.sorted { $0.value > $1.value }
+        guard let best = ranked.first, best.value >= 2,
+              best.value > (ranked.dropFirst().first?.value ?? 0) else { return nil }
+        return best.key
+    }
+
+    /// Systolic on top, diastolic below, pulse last; all rows fully decoded and plausible.
+    static func reading(from rows: [Row]) -> BPMonitorReading? {
+        guard (2...3).contains(rows.count) else { return nil }
+        var numbers: [Int] = []
+        for row in rows {
+            guard (2...3).contains(row.count) else { return nil }
+            var n = 0
+            for digit in row {
+                guard let d = digit else { return nil }
+                n = n * 10 + d
+            }
+            numbers.append(n)
+        }
+        guard BPMonitorReading.isPlausible(systolic: numbers[0], diastolic: numbers[1]) else { return nil }
+        var pulse: Int?
+        if numbers.count == 3 {
+            guard (30...200).contains(numbers[2]) else { return nil }
+            pulse = numbers[2]
+        }
+        return BPMonitorReading(systolic: numbers[0], diastolic: numbers[1], pulse: pulse)
+    }
+
+    // MARK: Picture to mask
+
+    private static func grey(_ image: CGImage, height: Int) -> Grid? {
+        guard image.width > 8, image.height > 8 else { return nil }
+        let h = height
+        let w = max(Int((Double(image.width) * Double(h) / Double(image.height)).rounded()), 8)
+        var bytes = [UInt8](repeating: 0, count: w * h)
+        let drawn: Bool = bytes.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                          bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        return Grid(w: w, h: h, v: bytes.map { Float($0) })
+    }
+
+    /// Sliding max or min along rows (horizontal) or columns.
+    private static func slide(_ g: [Float], w: Int, h: Int, r: Int, horizontal: Bool, takeMax: Bool) -> [Float] {
+        var out = [Float](repeating: 0, count: w * h)
+        let lines = horizontal ? h : w
+        let length = horizontal ? w : h
+        for line in 0..<lines {
+            for i in 0..<length {
+                let lo = max(i - r, 0), hi = min(i + r, length - 1)
+                var best = takeMax ? -Float.infinity : Float.infinity
+                var j = lo
+                while j <= hi {
+                    let v = horizontal ? g[line * w + j] : g[j * w + line]
+                    if takeMax { if v > best { best = v } } else if v < best { best = v }
+                    j += 1
+                }
+                if horizontal { out[line * w + i] = best } else { out[i * w + line] = best }
+            }
+        }
+        return out
+    }
+
+    /// Dark thin shapes (the lit bars) as a mask: "black hat" = closing minus the picture.
+    private static func darkMask(_ grid: inout Grid) -> [Bool] {
+        let w = grid.w, h = grid.h
+        let r = max(6, Int(0.07 * Double(h)))
+        var closed = slide(grid.v, w: w, h: h, r: r, horizontal: true, takeMax: true)
+        closed = slide(closed, w: w, h: h, r: r, horizontal: false, takeMax: true)
+        closed = slide(closed, w: w, h: h, r: r, horizontal: true, takeMax: false)
+        closed = slide(closed, w: w, h: h, r: r, horizontal: false, takeMax: false)
+        var hat = [Float](repeating: 0, count: w * h)
+        for i in 0..<(w * h) { hat[i] = closed[i] - grid.v[i] }
+        let sorted = hat.sorted()
+        let top = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.995))]
+        let threshold = max(14, 0.4 * top)
+        return hat.map { $0 > threshold }
+    }
+
+    /// Removes dark shapes that touch the edge of the crop (the display frame).
+    private static func dropBorderBlobs(_ mask: [Bool], w: Int, h: Int) -> [Bool] {
+        var seen = [Bool](repeating: false, count: w * h)
+        var stack: [Int] = []
+        func push(_ x: Int, _ y: Int) {
+            let i = y * w + x
+            if mask[i] && !seen[i] { seen[i] = true; stack.append(i) }
+        }
+        for y in 0..<h { push(0, y); push(w - 1, y) }
+        for x in 0..<w { push(x, 0); push(x, h - 1) }
+        while let i = stack.popLast() {
+            let x = i % w, y = i / w
+            if x > 0 { push(x - 1, y) }
+            if x < w - 1 { push(x + 1, y) }
+            if y > 0 { push(x, y - 1) }
+            if y < h - 1 { push(x, y + 1) }
+        }
+        var out = mask
+        for i in 0..<(w * h) where seen[i] { out[i] = false }
+        return out
+    }
+
+    // MARK: Mask to digits
+
+    /// Runs where `profile` stays above `threshold`, allowing gaps shorter than `minGap`.
+    private static func bands(_ profile: [Int], minGap: Int, minLen: Int, threshold: Int) -> [(Int, Int)] {
+        var out: [(Int, Int)] = []
+        var start: Int?
+        var gap = 0
+        var last = 0
+        for (i, value) in profile.enumerated() {
+            if value > threshold {
+                if start == nil { start = i }
+                gap = 0
+                last = i
+            } else if let s = start {
+                gap += 1
+                if gap >= minGap {
+                    if last - s + 1 >= minLen { out.append((s, last)) }
+                    start = nil
+                    gap = 0
+                }
+            }
+        }
+        if let s = start, last - s + 1 >= minLen { out.append((s, last)) }
+        return out
+    }
+
+    private static func decode(mask rawMask: [Bool], w: Int, h: Int, skew: Double) -> [Row] {
+        var mask = dropBorderBlobs(rawMask, w: w, h: h)
+        let margin = Int(0.04 * Double(min(w, h)))
+        for y in 0..<h {
+            for x in 0..<w where y < margin || y >= h - margin || x < margin || x >= w - margin {
+                mask[y * w + x] = false
+            }
+        }
+        var rowProfile = [Int](repeating: 0, count: h)
+        for y in 0..<h {
+            var n = 0
+            for x in 0..<w where mask[y * w + x] { n += 1 }
+            rowProfile[y] = n
+        }
+        let rowBands = bands(rowProfile, minGap: Int(0.015 * Double(h)) + 1, minLen: Int(0.08 * Double(h)),
+                             threshold: Int(0.02 * Double(w)))
+        var result: [Row] = []
+        for (y0, y1) in rowBands {
+            let bh = y1 - y0 + 1
+            // Straighten the italic slant: shift each line left by skew × (distance from the bottom).
+            let extra = Int(skew * Double(bh)) + 2
+            let dw = w + extra
+            var deskewed = [Bool](repeating: false, count: dw * bh)
+            for y in 0..<bh {
+                let shift = Int((skew * Double(bh - y)).rounded())
+                for x in 0..<w where mask[(y0 + y) * w + x] {
+                    let nx = x + shift
+                    if nx >= 0 && nx < dw { deskewed[y * dw + nx] = true }
+                }
+            }
+            var colProfile = [Int](repeating: 0, count: dw)
+            for y in 0..<bh {
+                for x in 0..<dw where deskewed[y * dw + x] { colProfile[x] += 1 }
+            }
+            let colBands = bands(colProfile, minGap: 3, minLen: 3, threshold: 1)
+            let edge = Int(0.09 * Double(dw))
+            var row: Row = []
+            for (x0, x1) in colBands {
+                if x0 < edge || x1 > dw - 1 - edge { continue }
+                // Vertical extent of this shape.
+                var top = -1, bottom = -1, rowsWithInk = 0
+                for y in 0..<bh {
+                    var any = false
+                    for x in x0...x1 where deskewed[y * dw + x] { any = true; break }
+                    if any { if top < 0 { top = y }; bottom = y; rowsWithInk += 1 }
+                }
+                guard top >= 0, Double(rowsWithInk) >= 0.6 * Double(bh) else { continue }
+                let cw = x1 - x0 + 1, ch = bottom - top + 1
+                if Double(cw) / Double(ch) < 0.38 { row.append(1); continue }
+                row.append(digit(deskewed, stride: dw, x0: x0, y0: top, w: cw, h: ch))
+            }
+            if !row.isEmpty { result.append(row) }
+        }
+        return result
+    }
+
+    /// Which of the seven bars are dark in this digit's box, looked up as a digit.
+    private static func digit(_ m: [Bool], stride: Int, x0: Int, y0: Int, w: Int, h: Int) -> Int? {
+        func fraction(_ ax: Double, _ bx: Double, _ ay: Double, _ by: Double) -> Double {
+            let xa = Int(ax * Double(w)), xb = max(Int(bx * Double(w)), xa + 1)
+            let ya = Int(ay * Double(h)), yb = max(Int(by * Double(h)), ya + 1)
+            var on = 0, total = 0
+            let yEnd = min(yb, h), xEnd = min(xb, w)
+            guard ya < yEnd, xa < xEnd else { return 0 }
+            for y in ya..<yEnd {
+                for x in xa..<xEnd {
+                    total += 1
+                    if m[(y0 + y) * stride + x0 + x] { on += 1 }
+                }
+            }
+            return total == 0 ? 0 : Double(on) / Double(total)
+        }
+        let zones: [(Character, Double, Double, Double, Double)] = [
+            ("a", 0.2, 0.8, 0.0, 0.18), ("g", 0.2, 0.8, 0.41, 0.59), ("d", 0.2, 0.8, 0.82, 1.0),
+            ("f", 0.0, 0.25, 0.12, 0.46), ("b", 0.75, 1.0, 0.12, 0.46),
+            ("e", 0.0, 0.25, 0.54, 0.88), ("c", 0.75, 1.0, 0.54, 0.88),
+        ]
+        var lit = ""
+        for (name, ax, bx, ay, by) in zones.sorted(by: { $0.0 < $1.0 }) where fraction(ax, bx, ay, by) > 0.35 {
+            lit.append(name)
+        }
+        return table[lit]
+    }
+
+    /// Lit bars (alphabetical) → digit.
+    private static let table: [String: Int] = [
+        "abcdef": 0, "bc": 1, "abdeg": 2, "abcdg": 3, "bcfg": 4, "acdfg": 5, "acdefg": 6,
+        "abc": 7, "abcf": 7, "bcf": 7, "abcdefg": 8, "abcdfg": 9, "abcfg": 9,
+    ]
+}

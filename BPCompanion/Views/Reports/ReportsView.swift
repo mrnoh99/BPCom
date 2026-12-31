@@ -330,6 +330,7 @@ struct CustomRangeSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         period.setCustom(from: from, to: to)
+                        ReportPeriod.rememberCustomStart(from)   // next time Custom starts here
                         dismiss()
                     }
                 }
@@ -338,6 +339,8 @@ struct CustomRangeSheet: View {
                 from = period.customFrom
                 to = min(period.customTo, .now)
             }
+            // Remember the start date as soon as it is turned, not only on Done.
+            .onChange(of: from) { _, new in ReportPeriod.rememberCustomStart(new) }
         }
     }
 
