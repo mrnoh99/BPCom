@@ -271,7 +271,7 @@ enum SevenSegmentReader {
         let ordered = zones.sorted(by: { $0.0 < $1.0 })
         let values = ordered.map { fraction($0.1, $0.2, $0.3, $0.4) }
         // Normal threshold first, then a looser and a stricter one for faint or smudged bars.
-        for threshold in [0.35, 0.28, 0.45] {
+        for threshold in [0.28, 0.35, 0.22, 0.45] {
             var lit = ""
             for (i, zone) in ordered.enumerated() where values[i] > threshold { lit.append(zone.0) }
             if let d = table[lit] { return d }

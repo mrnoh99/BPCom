@@ -306,6 +306,7 @@ struct AddEntryView: View {
         let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
         if let r = outcome.reading {
             apply(r, via: "Read from the photo")
+            scanDebug = outcome.debug
             return
         }
         // Not readable on the device: ask the AI straight away when it is set up and already
