@@ -295,12 +295,22 @@ struct AddEntryView: View {
         scanMessage = nil
         scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         defer { scanBusy = false }
-        if let r = await BPMonitorScanner.scan(image.resized(maxSide: 1600)) {
+        let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
+        if let r = outcome.reading {
             apply(r, via: "Read from the photo")
-        } else {
-            scanError = true
-            scanMessage = "Could not read the numbers. Retake the photo straight on without glare, or tap “Read with AI instead”."
+            return
         }
+        // Not readable on the device: ask the AI straight away when it is set up and already
+        // allowed; otherwise offer the button.
+        if scanJPEG != nil, AIProviderChain.hasAnyConfiguredProvider(),
+           UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
+            scanMessage = "The phone could not read it — asking the AI…"
+            await readMonitorWithAI()
+            return
+        }
+        scanError = true
+        let seen = outcome.seen.isEmpty ? "no numbers" : "numbers seen: " + outcome.seen.prefix(8).map(String.init).joined(separator: ", ")
+        scanMessage = "Could not read the display (\(seen)). Retake the photo straight on without glare, or tap “Read with AI instead”."
     }
 
     private func readMonitorWithAI() async {

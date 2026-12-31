@@ -29,12 +29,12 @@ struct ReportPeriod: Equatable {
 
     private var cal: Calendar { .current }
 
-    /// Where the Custom period starts until it is changed: 2026-12-21 at first, then the start
+    /// Where the Custom period starts until it is changed: 2026-12-22 at first, then the start
     /// date chosen last time (kept across launches), never after today.
     static let customStartKey = "reportCustomStart"
     static var defaultCustomStart: Date {
         let cal = Calendar.current
-        let first = cal.date(from: DateComponents(year: 2026, month: 12, day: 21)) ?? cal.startOfDay(for: .now)
+        let first = cal.date(from: DateComponents(year: 2026, month: 12, day: 22)) ?? cal.startOfDay(for: .now)
         let saved = (UserDefaults.standard.object(forKey: customStartKey) as? Date) ?? first
         return min(cal.startOfDay(for: saved), cal.startOfDay(for: .now))
     }

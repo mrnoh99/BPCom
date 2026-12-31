@@ -163,7 +163,11 @@ final class DietLogicTests: XCTestCase {
         XCTAssertEqual(BPMonitorScanner.pick([128, 82, 64]), BPMonitorReading(systolic: 128, diastolic: 82, pulse: 64))
         // A stray number before the pair is skipped.
         XCTAssertEqual(BPMonitorScanner.pick([12, 135, 88]), BPMonitorReading(systolic: 135, diastolic: 88, pulse: nil))
-        XCTAssertNil(BPMonitorScanner.pick([82, 128]))   // diastolic above systolic
+        // Unusual order: the larger number is still systolic.
+        XCTAssertEqual(BPMonitorScanner.pick([82, 128])?.systolic, 128)
+        XCTAssertEqual(BPMonitorScanner.numbers(in: "I28"), [128])
+        XCTAssertEqual(BPMonitorScanner.numbers(in: "SYS 120 DIA 80"), [120, 80])
+        XCTAssertEqual(BPMonitorScanner.numbers(in: "mmHg"), [])
         XCTAssertNil(BPMonitorScanner.pick([120]))
     }
 
