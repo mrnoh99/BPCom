@@ -33,6 +33,7 @@ struct AddEntryView: View {
     @State private var scanItem: PhotosPickerItem?
     @State private var scanBusy = false
     @State private var scanMessage: String?
+    @State private var scanDebug: String?
     @State private var scanError = false
     @State private var scanJPEG: Data?
     @State private var confirmScanAI = false
@@ -270,6 +271,12 @@ struct AddEntryView: View {
                     .foregroundStyle(scanError ? Color.yellow : .white.opacity(0.9))
                     .multilineTextAlignment(.center)
             }
+            if let scanDebug, !scanDebug.isEmpty {
+                Text("On-device: " + scanDebug)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .multilineTextAlignment(.center)
+            }
             if scanJPEG != nil, !scanBusy {
                 Button {
                     if UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
@@ -293,6 +300,7 @@ struct AddEntryView: View {
         scanBusy = true
         scanError = false
         scanMessage = nil
+        scanDebug = nil
         scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         defer { scanBusy = false }
         let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
@@ -305,12 +313,14 @@ struct AddEntryView: View {
         if scanJPEG != nil, AIProviderChain.hasAnyConfiguredProvider(),
            UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
             scanMessage = "The phone could not read it — asking the AI…"
+            scanDebug = outcome.debug
             await readMonitorWithAI()
             return
         }
         scanError = true
         let seen = outcome.seen.isEmpty ? "no numbers" : "numbers seen: " + outcome.seen.prefix(8).map(String.init).joined(separator: ", ")
         scanMessage = "Could not read the display (\(seen)). Retake the photo straight on without glare, or tap “Read with AI instead”."
+        scanDebug = outcome.debug
     }
 
     private func readMonitorWithAI() async {

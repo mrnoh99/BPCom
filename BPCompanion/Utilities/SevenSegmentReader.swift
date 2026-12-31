@@ -48,6 +48,17 @@ enum SevenSegmentReader {
         return best.key
     }
 
+    /// What the reader saw in the first few crops, for the "could not read" message.
+    static func describe(_ crops: [CGImage]) -> String {
+        var parts: [String] = []
+        for crop in crops.prefix(4) {
+            let rows = rows(in: crop, skew: 0.07)
+            let text = rows.map { row in row.map { $0.map(String.init) ?? "?" }.joined() }.joined(separator: "/")
+            parts.append(text.isEmpty ? "-" : text)
+        }
+        return "\(crops.count) crops: " + parts.joined(separator: " | ")
+    }
+
     /// Systolic on top, diastolic below, pulse last; all rows fully decoded and plausible.
     static func reading(from rows: [Row]) -> BPMonitorReading? {
         guard (2...3).contains(rows.count) else { return nil }
