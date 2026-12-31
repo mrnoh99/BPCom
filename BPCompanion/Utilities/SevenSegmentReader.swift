@@ -219,8 +219,8 @@ enum SevenSegmentReader {
             for y in 0..<bh {
                 for x in 0..<dw where deskewed[y * dw + x] { colProfile[x] += 1 }
             }
-            let colBands = bands(colProfile, minGap: 3, minLen: 3, threshold: 1)
-            let edge = Int(0.09 * Double(dw))
+            let colBands = bands(colProfile, minGap: 2, minLen: 3, threshold: 1)
+            let edge = Int(0.03 * Double(dw))
             var row: Row = []
             for (x0, x1) in colBands {
                 if x0 < edge || x1 > dw - 1 - edge { continue }
@@ -234,7 +234,13 @@ enum SevenSegmentReader {
                 guard top >= 0, Double(rowsWithInk) >= 0.6 * Double(bh) else { continue }
                 let cw = x1 - x0 + 1, ch = bottom - top + 1
                 if Double(cw) / Double(ch) < 0.38 { row.append(1); continue }
-                row.append(digit(deskewed, stride: dw, x0: x0, y0: top, w: cw, h: ch))
+                // Two or three digits that touch (e.g. "88") come out as one wide shape: split it
+                // into equal parts, as a digit is about 0.6 as wide as it is tall.
+                let parts = max(1, Int((Double(cw) / (0.62 * Double(ch))).rounded()))
+                for part in 0..<min(parts, 3) {
+                    let px0 = x0 + part * cw / parts, px1 = x0 + (part + 1) * cw / parts
+                    row.append(digit(deskewed, stride: dw, x0: px0, y0: top, w: max(px1 - px0, 1), h: ch))
+                }
             }
             if !row.isEmpty { result.append(row) }
         }
@@ -262,11 +268,15 @@ enum SevenSegmentReader {
             ("f", 0.0, 0.25, 0.12, 0.46), ("b", 0.75, 1.0, 0.12, 0.46),
             ("e", 0.0, 0.25, 0.54, 0.88), ("c", 0.75, 1.0, 0.54, 0.88),
         ]
-        var lit = ""
-        for (name, ax, bx, ay, by) in zones.sorted(by: { $0.0 < $1.0 }) where fraction(ax, bx, ay, by) > 0.35 {
-            lit.append(name)
+        let ordered = zones.sorted(by: { $0.0 < $1.0 })
+        let values = ordered.map { fraction($0.1, $0.2, $0.3, $0.4) }
+        // Normal threshold first, then a looser and a stricter one for faint or smudged bars.
+        for threshold in [0.35, 0.28, 0.45] {
+            var lit = ""
+            for (i, zone) in ordered.enumerated() where values[i] > threshold { lit.append(zone.0) }
+            if let d = table[lit] { return d }
         }
-        return table[lit]
+        return nil
     }
 
     /// Lit bars (alphabetical) → digit.
