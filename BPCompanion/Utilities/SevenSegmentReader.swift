@@ -29,7 +29,7 @@ enum SevenSegmentReader {
     }
 
     /// The most frequent plausible reading over the given crops (each tried at two slants), or nil.
-    /// Stops early once one answer clearly leads.
+    /// Stops early once one answer clearly leads (unless it has a 1 that might be a 7).
     static func vote(_ crops: [CGImage]) -> BPMonitorReading? {
         var counts: [BPMonitorReading: Int] = [:]
         for crop in crops {
@@ -39,14 +39,34 @@ enum SevenSegmentReader {
                 }
             }
             let ranked = counts.sorted { $0.value > $1.value }
-            if let best = ranked.first, best.value >= 3, best.value >= 2 * (ranked.dropFirst().first?.value ?? 0) {
+            if let best = ranked.first, best.value >= 3, best.value >= 2 * (ranked.dropFirst().first?.value ?? 0),
+               !digits(of: best.key).contains("1") {
                 return best.key
             }
         }
         let ranked = counts.sorted { $0.value > $1.value }
-        guard let best = ranked.first, best.value >= 2,
-              best.value > (ranked.dropFirst().first?.value ?? 0) else { return nil }
+        guard let best = ranked.first, best.value >= 2 else { return nil }
+        // Tie with another answer: no decision.
+        if let second = ranked.dropFirst().first, second.value == best.value,
+           !isSevenVariant(second.key, of: best.key), !isSevenVariant(best.key, of: second.key) { return nil }
+        // A 7 whose top bar is faint looks like a 1 (a narrow shape). A 7 is only read when its top
+        // bar is seen, a 1 only from the absence of it, so a seen 7 wins over the same number with a 1.
+        for (candidate, n) in ranked where n >= 2 && isSevenVariant(candidate, of: best.key) { return candidate }
         return best.key
+    }
+
+    private static func digits(of r: BPMonitorReading) -> String {
+        "\(r.systolic)|\(r.diastolic)|" + (r.pulse.map(String.init) ?? "-")
+    }
+
+    /// `a` is `b` with some 1s read as 7s (and nothing else different).
+    private static func isSevenVariant(_ a: BPMonitorReading, of b: BPMonitorReading) -> Bool {
+        let x = Array(digits(of: a)), y = Array(digits(of: b))
+        guard x.count == y.count, x != y else { return false }
+        for (p, q) in zip(x, y) where p != q {
+            if !(p == "7" && q == "1") { return false }
+        }
+        return true
     }
 
     /// The crop next to the mask the reader works on (white = dark bar), as one picture for diagnosis.
