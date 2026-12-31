@@ -26,6 +26,8 @@ struct BPScanOutcome {
     var debug: String = ""
     /// True when the numbers came from text recognition (less reliable than the digit reader).
     var fromText = false
+    /// The first crop and its mask, for sharing when reading fails.
+    var debugImage: UIImage?
 }
 
 /// Reads the display on the device (Apple Vision text recognition): nothing leaves the phone.
@@ -41,9 +43,10 @@ enum BPMonitorScanner {
             //    Crops: around the SYS / DIA / PULSE labels, and the display-shaped rectangles.
             let labels = labelCrops(of: cg)
             let segmentCrops = labels + displayCrops(of: cg, insets: [0.03, 0.06, 0.09, 0.12], longSide: nil)
+            let debugImage = segmentCrops.first.flatMap { SevenSegmentReader.diagnosticImage($0) }
             let debug = "labels \(labels.isEmpty ? "not found" : "found"); " + SevenSegmentReader.describe(segmentCrops)
             if let r = SevenSegmentReader.vote(segmentCrops) {
-                return BPScanOutcome(reading: r, seen: [r.systolic, r.diastolic] + (r.pulse.map { [$0] } ?? []), debug: debug)
+                return BPScanOutcome(reading: r, seen: [r.systolic, r.diastolic] + (r.pulse.map { [$0] } ?? []), debug: debug, debugImage: debugImage)
             }
             var seenAll: [Int] = []
             // 2. Text recognition on the display, cut out and enlarged, then on the whole photo.
@@ -53,11 +56,11 @@ enum BPMonitorScanner {
                     for level in [VNRequestTextRecognitionLevel.accurate, .fast] {
                         let ordered = recognise(variant, orientation: .up, level: level)
                         if seenAll.isEmpty { seenAll = ordered }
-                        if let r = pick(ordered) { return BPScanOutcome(reading: r, seen: ordered, debug: debug, fromText: true) }
+                        if let r = pick(ordered) { return BPScanOutcome(reading: r, seen: ordered, debug: debug, fromText: true, debugImage: debugImage) }
                     }
                 }
             }
-            return BPScanOutcome(reading: nil, seen: seenAll, debug: debug)
+            return BPScanOutcome(reading: nil, seen: seenAll, debug: debug, debugImage: debugImage)
         }.value
     }
 

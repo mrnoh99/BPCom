@@ -113,7 +113,9 @@ extension UIImage {
         guard longest > maxSide else { return self }
         let scale = maxSide / longest
         let target = CGSize(width: size.width * scale, height: size.height * scale)
-        return UIGraphicsImageRenderer(size: target).image { _ in
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1   // pixels, not points × screen scale (3x more pixels than asked)
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
             draw(in: CGRect(origin: .zero, size: target))
         }
     }
