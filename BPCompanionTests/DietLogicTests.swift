@@ -177,4 +177,13 @@ final class DietLogicTests: XCTestCase {
         XCTAssertNil(AIBPAnalyzer.parse("{\"systolic\":0,\"diastolic\":0,\"pulse\":0}"))
         XCTAssertEqual(AIBPAnalyzer.parse("```json\n{\"systolic\":120,\"diastolic\":80,\"pulse\":0}\n```")?.pulse, nil)
     }
+
+    func testSevenSegmentRowsToReading() {
+        // 117 / 88 / 74 as the reader returns it from the Omron display.
+        let r = SevenSegmentReader.reading(from: [[1, 1, 7], [8, 8], [7, 4]])
+        XCTAssertEqual(r, BPMonitorReading(systolic: 117, diastolic: 88, pulse: 74))
+        // A digit that could not be decoded, or an implausible pair, gives nothing.
+        XCTAssertNil(SevenSegmentReader.reading(from: [[1, nil, 7], [8, 8], [7, 4]]))
+        XCTAssertNil(SevenSegmentReader.reading(from: [[1, 1], [8, 1], [7, 4]]))
+    }
 }

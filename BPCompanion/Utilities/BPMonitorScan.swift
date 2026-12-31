@@ -4,7 +4,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 
 /// Systolic / diastolic / pulse read from a photo of a home blood-pressure monitor.
-struct BPMonitorReading: Equatable {
+struct BPMonitorReading: Hashable {
     var systolic: Int
     var diastolic: Int
     var pulse: Int?
@@ -31,19 +31,136 @@ struct BPScanOutcome {
 /// The result is always shown for the person to check.
 enum BPMonitorScanner {
     static func scan(_ image: UIImage) async -> BPScanOutcome {
-        guard let cg = image.cgImage else { return BPScanOutcome() }
-        let orientation = CGImagePropertyOrientation(image.imageOrientation)
+        guard let cg = upright(image) else { return BPScanOutcome() }
         return await Task.detached(priority: .userInitiated) { () -> BPScanOutcome in
+            // 1. Read the bars of the seven-segment digits directly (text recognition often cannot).
+            //    Crops: around the SYS / DIA / PULSE labels, and the display-shaped rectangles.
+            let segmentCrops = labelCrops(of: cg) + displayCrops(of: cg, insets: [0.03, 0.06, 0.09, 0.12], longSide: nil)
+            if let r = SevenSegmentReader.vote(segmentCrops) {
+                return BPScanOutcome(reading: r, seen: [r.systolic, r.diastolic] + (r.pulse.map { [$0] } ?? []))
+            }
             var seenAll: [Int] = []
-            for variant in variants(of: cg) {
-                for level in [VNRequestTextRecognitionLevel.accurate, .fast] {
-                    let ordered = recognise(variant, orientation: orientation, level: level)
-                    if seenAll.isEmpty { seenAll = ordered }
-                    if let r = pick(ordered) { return BPScanOutcome(reading: r, seen: ordered) }
+            // 2. Text recognition on the display, cut out and enlarged, then on the whole photo.
+            let candidates = displayCrops(of: cg, insets: [0, 0.07], longSide: 1200) + [cg]
+            for candidate in candidates {
+                for variant in variants(of: candidate) {
+                    for level in [VNRequestTextRecognitionLevel.accurate, .fast] {
+                        let ordered = recognise(variant, orientation: .up, level: level)
+                        if seenAll.isEmpty { seenAll = ordered }
+                        if let r = pick(ordered) { return BPScanOutcome(reading: r, seen: ordered) }
+                    }
                 }
             }
             return BPScanOutcome(reading: nil, seen: seenAll)
         }.value
+    }
+
+    /// The image with its orientation applied, so pixel and Vision coordinates agree.
+    private static func upright(_ image: UIImage) -> CGImage? {
+        if image.imageOrientation == .up { return image.cgImage }
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: {
+            let f = UIGraphicsImageRendererFormat.default()
+            f.scale = 1
+            return f
+        }())
+        return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: image.size)) }.cgImage
+    }
+
+    /// Rectangles that look like a monitor display (portrait or landscape, not the whole photo),
+    /// each cut out with the given margins trimmed (to drop the dark frame).
+    private static func displayCrops(of cg: CGImage, insets: [Double], longSide: Int?) -> [CGImage] {
+        let width = Double(cg.width), height = Double(cg.height)
+        let request = VNDetectRectanglesRequest()
+        request.minimumAspectRatio = 0.4
+        request.maximumAspectRatio = 1.0
+        request.minimumSize = 0.08
+        request.minimumConfidence = 0.4
+        request.quadratureTolerance = 25
+        request.maximumObservations = 8
+        try? VNImageRequestHandler(cgImage: cg, orientation: .up, options: [:]).perform([request])
+
+        var out: [CGImage] = []
+        let found = (request.results ?? []).sorted { $0.boundingBox.width * $0.boundingBox.height
+                                                     < $1.boundingBox.width * $1.boundingBox.height }
+        for o in found {
+            let b = o.boundingBox
+            let area = Double(b.width * b.height)
+            guard area > 0.02, area < 0.6 else { continue }       // not a speck, not the whole device
+            for inset in insets {
+                let dx = Double(b.width) * inset * width, dy = Double(b.height) * inset * height
+                let rect = CGRect(x: Double(b.minX) * width + dx,
+                                  y: (1 - Double(b.maxY)) * height + dy,
+                                  width: Double(b.width) * width - 2 * dx,
+                                  height: Double(b.height) * height - 2 * dy).integral
+                guard let crop = cg.cropping(to: rect) else { continue }
+                if let side = longSide { if let big = scaled(crop, longSide: side) { out.append(big) } }
+                else { out.append(crop) }
+            }
+            if out.count >= 12 { break }
+        }
+        return out
+    }
+
+    /// The printed labels (SYS, DIA, PULSE) are easy for text recognition. The digits sit to their
+    /// right, in rows at the same heights, so cut out areas of a few sizes there.
+    private static func labelCrops(of cg: CGImage) -> [CGImage] {
+        let width = Double(cg.width), height = Double(cg.height)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: cg, orientation: .up, options: [:]).perform([request])
+
+        var sys: CGRect?, dia: CGRect?, pulse: CGRect?
+        for o in request.results ?? [] {
+            guard let text = o.topCandidates(1).first?.string.uppercased() else { continue }
+            if text.contains("SYS") { sys = o.boundingBox }
+            else if text.contains("DIA") { dia = o.boundingBox }
+            else if text.contains("PULSE") || text.contains("PUL") { pulse = o.boundingBox }
+        }
+        guard let s = sys, dia != nil || pulse != nil else { return [] }
+        // Pixel space (y down).
+        let sysTop = (1 - Double(s.maxY)) * height
+        let bottom: Double
+        if let p = pulse {
+            bottom = (1 - Double(p.minY)) * height
+        } else if let d = dia {
+            let diaBottom = (1 - Double(d.minY)) * height
+            let sysBottom = (1 - Double(s.minY)) * height
+            bottom = diaBottom + (diaBottom - sysBottom)
+        } else { return [] }
+        let span = bottom - sysTop
+        guard span > 20 else { return [] }
+        var right = Double(s.maxX)
+        if let d = dia { right = max(right, Double(d.maxX)) }
+        if let p = pulse { right = max(right, Double(p.maxX)) }
+        let left = right * width + 0.02 * span
+
+        var out: [CGImage] = []
+        for top in [0.2, 0.1, 0.3] {
+            for below in [0.3, 0.2, 0.4] {
+                for wide in [1.2, 1.0, 1.4] {
+                    let rect = CGRect(x: left, y: sysTop - top * span,
+                                      width: wide * span, height: span * (1 + top + below)).integral
+                        .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+                    if rect.width > 20, rect.height > 20, let crop = cg.cropping(to: rect) { out.append(crop) }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Enlarged (or reduced) so the longer side is `longSide` pixels.
+    private static func scaled(_ cg: CGImage, longSide: Int) -> CGImage? {
+        let longest = max(cg.width, cg.height)
+        guard longest > 0 else { return nil }
+        let factor = Double(longSide) / Double(longest)
+        let w = max(Int(Double(cg.width) * factor), 1), h = max(Int(Double(cg.height) * factor), 1)
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return context.makeImage()
     }
 
     /// The photo as taken, then a grey high-contrast copy, then its negative (light digits on dark).
