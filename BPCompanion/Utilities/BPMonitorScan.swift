@@ -82,19 +82,22 @@ enum BPMonitorScanner {
         let request = VNDetectRectanglesRequest()
         request.minimumAspectRatio = 0.4
         request.maximumAspectRatio = 1.0
-        request.minimumSize = 0.08
+        request.minimumSize = 0.1
         request.minimumConfidence = 0.4
         request.quadratureTolerance = 25
-        request.maximumObservations = 8
+        request.maximumObservations = 16
         try? VNImageRequestHandler(cgImage: cg, orientation: .up, options: [:]).perform([request])
 
         var out: [CGImage] = []
-        let found = (request.results ?? []).sorted { $0.boundingBox.width * $0.boundingBox.height
-                                                     < $1.boundingBox.width * $1.boundingBox.height }
+        // A display is roughly a sixth of the photo: try the rectangles closest to that size first.
+        let found = (request.results ?? []).sorted {
+            abs(Double($0.boundingBox.width * $0.boundingBox.height) - 0.17)
+                < abs(Double($1.boundingBox.width * $1.boundingBox.height) - 0.17)
+        }
         for o in found {
             let b = o.boundingBox
             let area = Double(b.width * b.height)
-            guard area > 0.02, area < 0.6 else { continue }       // not a speck, not the whole device
+            guard area > 0.03, area < 0.6 else { continue }       // not a speck, not the whole device
             for inset in insets {
                 let dx = Double(b.width) * inset * width, dy = Double(b.height) * inset * height
                 let rect = CGRect(x: Double(b.minX) * width + dx,
@@ -105,7 +108,7 @@ enum BPMonitorScanner {
                 if let side = longSide { if let big = scaled(crop, longSide: side) { out.append(big) } }
                 else { out.append(crop) }
             }
-            if out.count >= 12 { break }
+            if out.count >= 24 { break }
         }
         return out
     }
@@ -117,14 +120,15 @@ enum BPMonitorScanner {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US", "ja-JP"]
         try? VNImageRequestHandler(cgImage: cg, orientation: .up, options: [:]).perform([request])
 
         var sys: CGRect?, dia: CGRect?, pulse: CGRect?
         for o in request.results ?? [] {
             guard let text = o.topCandidates(1).first?.string.uppercased() else { continue }
-            if text.contains("SYS") { sys = o.boundingBox }
-            else if text.contains("DIA") { dia = o.boundingBox }
-            else if text.contains("PULSE") || text.contains("PUL") { pulse = o.boundingBox }
+            if text.contains("SYS") || text.contains("最高") { sys = o.boundingBox }
+            else if text.contains("DIA") || text.contains("最低") { dia = o.boundingBox }
+            else if text.contains("PULSE") || text.contains("PUL") || text.contains("脈拍") { pulse = o.boundingBox }
         }
         guard let s = sys, dia != nil || pulse != nil else { return [] }
         // Pixel space (y down).
