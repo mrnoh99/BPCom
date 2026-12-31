@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import UIKit
 
 /// Reads the seven-segment digits of a home blood-pressure monitor straight from the pixels.
 /// Text recognition (Vision) is built for letters and often cannot read these bar-shaped digits,
@@ -46,6 +47,28 @@ enum SevenSegmentReader {
         guard let best = ranked.first, best.value >= 2,
               best.value > (ranked.dropFirst().first?.value ?? 0) else { return nil }
         return best.key
+    }
+
+    /// The crop next to the mask the reader works on (white = dark bar), as one picture for diagnosis.
+    static func diagnosticImage(_ crop: CGImage) -> UIImage? {
+        guard var grid = grey(crop, height: 260) else { return nil }
+        let mask = dropBorderBlobs(darkMask(&grid), w: grid.w, h: grid.h)
+        var bytes = mask.map { $0 ? UInt8(255) : UInt8(0) }
+        let w = grid.w, h = grid.h
+        let maskImage: CGImage? = bytes.withUnsafeMutableBytes { buffer in
+            CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?.makeImage()
+        }
+        guard let maskCG = maskImage else { return nil }
+        let size = CGSize(width: w * 2 + 10, height: h)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIColor.red.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            UIImage(cgImage: crop).draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            UIImage(cgImage: maskCG).draw(in: CGRect(x: w + 10, y: 0, width: w, height: h))
+        }
     }
 
     /// What the reader saw in the first few crops, for the "could not read" message.

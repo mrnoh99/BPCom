@@ -34,6 +34,7 @@ struct AddEntryView: View {
     @State private var scanBusy = false
     @State private var scanMessage: String?
     @State private var scanDebug: String?
+    @State private var scanDebugImage: UIImage?
     @State private var scanError = false
     @State private var scanJPEG: Data?
     @State private var confirmScanAI = false
@@ -277,6 +278,12 @@ struct AddEntryView: View {
                     .foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center)
             }
+            if let ui = scanDebugImage {
+                ShareLink(item: Image(uiImage: ui), preview: SharePreview("Monitor reading", image: Image(uiImage: ui))) {
+                    Label("Share diagnostic image", systemImage: "square.and.arrow.up").font(.system(size: 10))
+                }
+                .foregroundStyle(.white.opacity(0.7))
+            }
             if scanJPEG != nil, !scanBusy {
                 Button {
                     if UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
@@ -301,9 +308,11 @@ struct AddEntryView: View {
         scanError = false
         scanMessage = nil
         scanDebug = nil
+        scanDebugImage = nil
         scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         defer { scanBusy = false }
         let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
+        scanDebugImage = outcome.debugImage
         let aiReady = scanJPEG != nil && AIProviderChain.hasAnyConfiguredProvider()
             && UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey)
         // Text recognition misreads seven-segment digits (a 7 as 1): prefer the AI when it is allowed.
