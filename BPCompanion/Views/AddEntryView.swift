@@ -37,6 +37,7 @@ struct AddEntryView: View {
     @State private var scanDebugImage: UIImage?
     /// The photo being read, shown small while reading and after.
     @State private var scanPreview: UIImage?
+    @State private var showScanPreviewLarge = false
     /// What the photo reading filled in, to tell on Save whether it was changed by hand.
     @State private var scannedReading: (reading: BPMonitorReading, fromDevice: Bool)?
     @State private var scanError = false
@@ -111,6 +112,16 @@ struct AddEntryView: View {
         .fullScreenCover(isPresented: $showScanCamera) {
             CameraPicker { image in Task { await scanMonitor(image) } }
                 .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showScanPreviewLarge) {
+            if let preview = scanPreview {
+                Image(uiImage: preview)
+                    .resizable()
+                    .scaledToFit()
+                    .padding()
+                    .presentationDetents([.medium, .large])
+                    .onTapGesture { showScanPreviewLarge = false }
+            }
         }
         .photosPicker(isPresented: $showScanPhotos, selection: $scanItem, matching: .images)
         .onChange(of: scanItem) { _, item in
@@ -209,6 +220,11 @@ struct AddEntryView: View {
                         .onTapGesture { basicPicker = .date }
                 }
                 .padding(.vertical, 30)
+                .frame(maxWidth: .infinity)
+                // The photo sits in the card's top-left corner, so the layout does not grow.
+                .overlay(alignment: .topLeading) {
+                    scanThumbnail.padding(.leading, 12).padding(.top, 10)
+                }
             }
 
             scanArea
@@ -251,9 +267,30 @@ struct AddEntryView: View {
 
     // MARK: Read the monitor from a photo
 
+    /// The photo being read, in the corner of the numbers card (it must not cover the wheels below).
+    /// Tap to see it large.
+    @ViewBuilder private var scanThumbnail: some View {
+        if let preview = scanPreview {
+            Button { showScanPreviewLarge = true } label: {
+                Image(uiImage: preview)
+                    .resizable()
+                    .scaledToFill()
+                    // Small while it is being read, larger once the reading is done.
+                    .frame(width: scanBusy ? 48 : 66, height: scanBusy ? 60 : 88)
+                    .animation(.easeInOut(duration: 0.25), value: scanBusy)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.8), lineWidth: 1))
+                    .overlay { if scanBusy { ProgressView().tint(.white) } }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Photo being read. Tap to enlarge")
+        }
+    }
+
     /// "Scan monitor" menu plus the result line.
     private var scanArea: some View {
         VStack(spacing: 6) {
+            HStack(spacing: 12) {
             Menu {
                 Button { showScanCamera = true } label: { Label("Take Photo", systemImage: "camera") }
                     .disabled(!CameraPicker.isAvailable)
@@ -270,15 +307,6 @@ struct AddEntryView: View {
                 .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
             }
             .disabled(scanBusy)
-            if let preview = scanPreview {
-                Image(uiImage: preview)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 110)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.7), lineWidth: 1))
-                    .overlay { if scanBusy { ProgressView().tint(.white) } }
-                    .accessibilityLabel("Photo being read")
             }
             if let scanMessage {
                 Text(scanMessage)
@@ -323,7 +351,7 @@ struct AddEntryView: View {
         scanMessage = nil
         scanDebug = nil
         scanDebugImage = nil
-        scanPreview = image.resized(maxSide: 400)
+        scanPreview = image.resized(maxSide: 900)
         scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         defer { scanBusy = false }
         let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
