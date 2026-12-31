@@ -24,6 +24,8 @@ struct BPScanOutcome {
     var seen: [Int] = []
     /// What the digit reader saw (shown when nothing could be read).
     var debug: String = ""
+    /// True when the numbers came from text recognition (less reliable than the digit reader).
+    var fromText = false
 }
 
 /// Reads the display on the device (Apple Vision text recognition): nothing leaves the phone.
@@ -51,7 +53,7 @@ enum BPMonitorScanner {
                     for level in [VNRequestTextRecognitionLevel.accurate, .fast] {
                         let ordered = recognise(variant, orientation: .up, level: level)
                         if seenAll.isEmpty { seenAll = ordered }
-                        if let r = pick(ordered) { return BPScanOutcome(reading: r, seen: ordered) }
+                        if let r = pick(ordered) { return BPScanOutcome(reading: r, seen: ordered, debug: debug, fromText: true) }
                     }
                 }
             }

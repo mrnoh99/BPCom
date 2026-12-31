@@ -185,6 +185,33 @@ enum SevenSegmentReader {
         return out
     }
 
+    /// Glare or a reflection can join two rows of digits into one tall band. A band much taller
+    /// than the first one is cut at the thinnest line near its middle (repeated for three rows).
+    private static func splitTallBands(_ input: [(Int, Int)], profile: [Int]) -> [(Int, Int)] {
+        guard let first = input.first else { return input }
+        let unit = Double(first.1 - first.0 + 1)
+        var out: [(Int, Int)] = []
+        for band in input {
+            let height = band.1 - band.0 + 1
+            let parts = Double(height) > 1.6 * unit ? Int((Double(height) / unit).rounded()) : 1
+            if parts < 2 { out.append(band); continue }
+            var start = band.0
+            for part in 1..<min(parts, 3) {
+                let target = band.0 + part * height / parts
+                let reach = max(Int(0.25 * unit), 2)
+                var cut = target
+                var thinnest = Int.max
+                for y in max(target - reach, start + 3)...max(min(target + reach, band.1 - 3), max(target - reach, start + 3)) {
+                    if profile[y] < thinnest { thinnest = profile[y]; cut = y }
+                }
+                out.append((start, cut - 1))
+                start = cut + 1
+            }
+            out.append((start, band.1))
+        }
+        return out
+    }
+
     private static func decode(mask rawMask: [Bool], w: Int, h: Int, skew: Double) -> [Row] {
         var mask = dropBorderBlobs(rawMask, w: w, h: h)
         let margin = Int(0.04 * Double(min(w, h)))
@@ -199,8 +226,9 @@ enum SevenSegmentReader {
             for x in 0..<w where mask[y * w + x] { n += 1 }
             rowProfile[y] = n
         }
-        let rowBands = bands(rowProfile, minGap: Int(0.015 * Double(h)) + 1, minLen: Int(0.08 * Double(h)),
+        var rowBands = bands(rowProfile, minGap: Int(0.015 * Double(h)) + 1, minLen: Int(0.08 * Double(h)),
                              threshold: Int(0.02 * Double(w)))
+        rowBands = splitTallBands(rowBands, profile: rowProfile)
         var result: [Row] = []
         for (y0, y1) in rowBands {
             let bh = y1 - y0 + 1

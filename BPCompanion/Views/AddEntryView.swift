@@ -304,15 +304,17 @@ struct AddEntryView: View {
         scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         defer { scanBusy = false }
         let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
-        if let r = outcome.reading {
+        let aiReady = scanJPEG != nil && AIProviderChain.hasAnyConfiguredProvider()
+            && UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey)
+        // Text recognition misreads seven-segment digits (a 7 as 1): prefer the AI when it is allowed.
+        if let r = outcome.reading, !(outcome.fromText && aiReady) {
             apply(r, via: "Read from the photo")
             scanDebug = outcome.debug
             return
         }
         // Not readable on the device: ask the AI straight away when it is set up and already
         // allowed; otherwise offer the button.
-        if scanJPEG != nil, AIProviderChain.hasAnyConfiguredProvider(),
-           UserDefaults.standard.bool(forKey: AIFoodAnalyzer.consentKey) {
+        if aiReady {
             scanMessage = "The phone could not read it — asking the AI…"
             scanDebug = outcome.debug
             await readMonitorWithAI()
