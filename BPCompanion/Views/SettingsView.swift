@@ -246,6 +246,12 @@ struct SettingsView: View {
                     }
                 }
 
+                if !MonitorScanStats.summary().isEmpty {
+                    Section("Monitor photo accuracy") {
+                        ForEach(MonitorScanStats.summary(), id: \.self) { Text($0).font(.footnote) }
+                        Button("Reset counts", role: .destructive) { MonitorScanStats.reset() }
+                    }
+                }
                 AISettingsSection(message: $aiResult)
 
                 Section {

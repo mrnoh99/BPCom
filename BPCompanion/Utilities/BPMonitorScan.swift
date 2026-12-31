@@ -302,3 +302,28 @@ enum AIBPAnalyzer {
         return BPMonitorReading(systolic: sys, diastolic: dia, pulse: (30...220).contains(pulse) ? pulse : nil)
     }
 }
+
+/// How often a number read from a monitor photo was saved unchanged (accuracy over time).
+enum MonitorScanStats {
+    private static let d = UserDefaults.standard
+    static let keys = ["deviceSaved", "deviceExact", "aiSaved", "aiExact"]
+
+    /// Called when an entry made from a photo is saved: `exact` = nothing was changed by hand.
+    static func record(fromDevice: Bool, exact: Bool) {
+        let prefix = fromDevice ? "device" : "ai"
+        d.set(d.integer(forKey: "monitorScan.\(prefix)Saved") + 1, forKey: "monitorScan.\(prefix)Saved")
+        if exact { d.set(d.integer(forKey: "monitorScan.\(prefix)Exact") + 1, forKey: "monitorScan.\(prefix)Exact") }
+    }
+
+    static func summary() -> [String] {
+        func line(_ name: String, _ prefix: String) -> String? {
+            let saved = d.integer(forKey: "monitorScan.\(prefix)Saved")
+            guard saved > 0 else { return nil }
+            let exact = d.integer(forKey: "monitorScan.\(prefix)Exact")
+            return "\(name): \(exact) of \(saved) saved unchanged (\(Int((Double(exact) / Double(saved) * 100).rounded()))%)"
+        }
+        return [line("Read on the phone", "device"), line("Read by AI", "ai")].compactMap { $0 }
+    }
+
+    static func reset() { for k in keys { d.removeObject(forKey: "monitorScan.\(k)") } }
+}

@@ -35,6 +35,10 @@ struct AddEntryView: View {
     @State private var scanMessage: String?
     @State private var scanDebug: String?
     @State private var scanDebugImage: UIImage?
+    /// The photo being read, shown small while reading and after.
+    @State private var scanPreview: UIImage?
+    /// What the photo reading filled in, to tell on Save whether it was changed by hand.
+    @State private var scannedReading: (reading: BPMonitorReading, fromDevice: Bool)?
     @State private var scanError = false
     @State private var scanJPEG: Data?
     @State private var confirmScanAI = false
@@ -266,6 +270,16 @@ struct AddEntryView: View {
                 .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
             }
             .disabled(scanBusy)
+            if let preview = scanPreview {
+                Image(uiImage: preview)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 110)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.7), lineWidth: 1))
+                    .overlay { if scanBusy { ProgressView().tint(.white) } }
+                    .accessibilityLabel("Photo being read")
+            }
             if let scanMessage {
                 Text(scanMessage)
                     .font(.caption)
@@ -309,6 +323,7 @@ struct AddEntryView: View {
         scanMessage = nil
         scanDebug = nil
         scanDebugImage = nil
+        scanPreview = image.resized(maxSide: 400)
         scanJPEG = image.resized(maxSide: 1280).jpegData(compressionQuality: 0.7)
         defer { scanBusy = false }
         let outcome = await BPMonitorScanner.scan(image.resized(maxSide: 1600))
@@ -355,10 +370,14 @@ struct AddEntryView: View {
     }
 
     private func apply(_ r: BPMonitorReading, via source: String) {
-        systolic = r.systolic
-        diastolic = r.diastolic
-        if let p = r.pulse { pulse = p; watchPulseDate = nil }
         basicPicker = .values
+        // The wheels below turn to the numbers that were read.
+        withAnimation(.easeInOut(duration: 0.6)) {
+            systolic = r.systolic
+            diastolic = r.diastolic
+            if let p = r.pulse { pulse = p; watchPulseDate = nil }
+        }
+        scannedReading = (r, source.hasPrefix("Read from the photo"))
         scanMessage = "\(source): \(r.text). Check the numbers against the monitor, then Save."
     }
 
@@ -506,6 +525,11 @@ struct AddEntryView: View {
     private func save() {
         guard let s = systolic, let d = diastolic else { return }
         let p = pulse ?? 0
+        if let scanned = scannedReading {
+            let exact = scanned.reading.systolic == s && scanned.reading.diastolic == d
+                && (scanned.reading.pulse == nil || scanned.reading.pulse == p)
+            MonitorScanStats.record(fromDevice: scanned.fromDevice, exact: exact)
+        }
         if let r = editing {
             r.systolic = s
             r.diastolic = d

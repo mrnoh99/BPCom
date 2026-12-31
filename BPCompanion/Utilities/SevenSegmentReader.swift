@@ -23,9 +23,15 @@ enum SevenSegmentReader {
     /// The rows of digits (top to bottom) found in `image`, with the digits slanted back by `skew`
     /// (seven-segment displays are italic).
     static func rows(in image: CGImage, skew: Double) -> [Row] {
-        guard var grid = grey(image, height: 260) else { return [] }
+        rows(in: image, skews: [skew]).first ?? []
+    }
+
+    /// The same for several slants; the picture and its mask are worked out only once.
+    @_optimize(speed)
+    static func rows(in image: CGImage, skews: [Double]) -> [[Row]] {
+        guard var grid = grey(image, height: 260) else { return skews.map { _ in [] } }
         let mask = darkMask(&grid)
-        return decode(mask: mask, w: grid.w, h: grid.h, skew: skew)
+        return skews.map { decode(mask: mask, w: grid.w, h: grid.h, skew: $0) }
     }
 
     /// The most frequent plausible reading over the given crops (each tried at two slants), or nil.
@@ -33,14 +39,13 @@ enum SevenSegmentReader {
     static func vote(_ crops: [CGImage]) -> BPMonitorReading? {
         var counts: [BPMonitorReading: Int] = [:]
         for crop in crops {
-            for skew in [0.07, 0.12] {
-                if let r = reading(from: rows(in: crop, skew: skew)) {
-                    counts[r, default: 0] += 1
-                }
+            for found in rows(in: crop, skews: [0.07, 0.12]) {
+                if let r = reading(from: found) { counts[r, default: 0] += 1 }
             }
             let ranked = counts.sorted { $0.value > $1.value }
-            if let best = ranked.first, best.value >= 3, best.value >= 2 * (ranked.dropFirst().first?.value ?? 0),
-               !digits(of: best.key).contains("1") {
+            // Clear lead: stop (a result with a 1 needs more votes, as it may be a 7).
+            let needed = digits(of: ranked.first?.key ?? BPMonitorReading(systolic: 0, diastolic: 0, pulse: nil)).contains("1") ? 6 : 3
+            if let best = ranked.first, best.value >= needed, best.value >= 2 * (ranked.dropFirst().first?.value ?? 0) {
                 return best.key
             }
         }
@@ -146,22 +151,26 @@ enum SevenSegmentReader {
     }
 
     /// Mean over a (2r+1) square window, edge pixels repeated (separable box blur).
+    @_optimize(speed)
     private static func boxBlur(_ g: [Float], w: Int, h: Int, r: Int) -> [Float] {
         var horizontal = [Float](repeating: 0, count: w * h)
         let width = Float(2 * r + 1)
         for y in 0..<h {
+            let row = y * w
+            var sum: Float = 0
+            for dx in -r...r { sum += g[row + min(max(dx, 0), w - 1)] }
             for x in 0..<w {
-                var sum: Float = 0
-                for dx in -r...r { sum += g[y * w + min(max(x + dx, 0), w - 1)] }
-                horizontal[y * w + x] = sum / width
+                horizontal[row + x] = sum / width
+                sum += g[row + min(x + r + 1, w - 1)] - g[row + max(x - r, 0)]
             }
         }
         var out = [Float](repeating: 0, count: w * h)
         for x in 0..<w {
+            var sum: Float = 0
+            for dy in -r...r { sum += horizontal[min(max(dy, 0), h - 1) * w + x] }
             for y in 0..<h {
-                var sum: Float = 0
-                for dy in -r...r { sum += horizontal[min(max(y + dy, 0), h - 1) * w + x] }
                 out[y * w + x] = sum / width
+                sum += horizontal[min(y + r + 1, h - 1) * w + x] - horizontal[max(y - r, 0) * w + x]
             }
         }
         return out
@@ -169,10 +178,18 @@ enum SevenSegmentReader {
 
     /// Pixels clearly darker than their surroundings (the lit bars), as a mask. The background is
     /// the local average with very dark pixels capped, so a dark bar does not pull it down.
+    @_optimize(speed)
     private static func darkMask(_ grid: inout Grid) -> [Bool] {
         let w = grid.w, h = grid.h
-        let sorted = grid.v.sorted()
-        let cap = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.60))]
+        // 60th percentile of the grey levels, from a histogram.
+        var histogram = [Int](repeating: 0, count: 256)
+        for v in grid.v { histogram[min(max(Int(v), 0), 255)] += 1 }
+        var seen = 0
+        var cap: Float = 255
+        for level in 0..<256 {
+            seen += histogram[level]
+            if Double(seen) >= 0.60 * Double(grid.v.count) { cap = Float(level); break }
+        }
         let capped = grid.v.map { min($0, cap) }
         let background = boxBlur(capped, w: w, h: h, r: max(8, Int(0.1 * Double(max(w, h)))))
         var mask = [Bool](repeating: false, count: w * h)
@@ -181,6 +198,7 @@ enum SevenSegmentReader {
     }
 
     /// Removes dark shapes that touch the edge of the crop (the display frame).
+    @_optimize(speed)
     private static func dropBorderBlobs(_ mask: [Bool], w: Int, h: Int) -> [Bool] {
         var seen = [Bool](repeating: false, count: w * h)
         var stack: [Int] = []
@@ -255,6 +273,7 @@ enum SevenSegmentReader {
         return out
     }
 
+    @_optimize(speed)
     private static func decode(mask rawMask: [Bool], w: Int, h: Int, skew: Double) -> [Row] {
         var mask = dropBorderBlobs(rawMask, w: w, h: h)
         let margin = Int(0.04 * Double(min(w, h)))
