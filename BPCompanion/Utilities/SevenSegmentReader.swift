@@ -123,41 +123,39 @@ enum SevenSegmentReader {
         return Grid(w: w, h: h, v: bytes.map { Float($0) })
     }
 
-    /// Sliding max or min along rows (horizontal) or columns.
-    private static func slide(_ g: [Float], w: Int, h: Int, r: Int, horizontal: Bool, takeMax: Bool) -> [Float] {
+    /// Mean over a (2r+1) square window, edge pixels repeated (separable box blur).
+    private static func boxBlur(_ g: [Float], w: Int, h: Int, r: Int) -> [Float] {
+        var horizontal = [Float](repeating: 0, count: w * h)
+        let width = Float(2 * r + 1)
+        for y in 0..<h {
+            for x in 0..<w {
+                var sum: Float = 0
+                for dx in -r...r { sum += g[y * w + min(max(x + dx, 0), w - 1)] }
+                horizontal[y * w + x] = sum / width
+            }
+        }
         var out = [Float](repeating: 0, count: w * h)
-        let lines = horizontal ? h : w
-        let length = horizontal ? w : h
-        for line in 0..<lines {
-            for i in 0..<length {
-                let lo = max(i - r, 0), hi = min(i + r, length - 1)
-                var best = takeMax ? -Float.infinity : Float.infinity
-                var j = lo
-                while j <= hi {
-                    let v = horizontal ? g[line * w + j] : g[j * w + line]
-                    if takeMax { if v > best { best = v } } else if v < best { best = v }
-                    j += 1
-                }
-                if horizontal { out[line * w + i] = best } else { out[i * w + line] = best }
+        for x in 0..<w {
+            for y in 0..<h {
+                var sum: Float = 0
+                for dy in -r...r { sum += horizontal[min(max(y + dy, 0), h - 1) * w + x] }
+                out[y * w + x] = sum / width
             }
         }
         return out
     }
 
-    /// Dark thin shapes (the lit bars) as a mask: "black hat" = closing minus the picture.
+    /// Pixels clearly darker than their surroundings (the lit bars), as a mask. The background is
+    /// the local average with very dark pixels capped, so a dark bar does not pull it down.
     private static func darkMask(_ grid: inout Grid) -> [Bool] {
         let w = grid.w, h = grid.h
-        let r = max(6, Int(0.07 * Double(h)))
-        var closed = slide(grid.v, w: w, h: h, r: r, horizontal: true, takeMax: true)
-        closed = slide(closed, w: w, h: h, r: r, horizontal: false, takeMax: true)
-        closed = slide(closed, w: w, h: h, r: r, horizontal: true, takeMax: false)
-        closed = slide(closed, w: w, h: h, r: r, horizontal: false, takeMax: false)
-        var hat = [Float](repeating: 0, count: w * h)
-        for i in 0..<(w * h) { hat[i] = closed[i] - grid.v[i] }
-        let sorted = hat.sorted()
-        let top = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.995))]
-        let threshold = max(14, 0.4 * top)
-        return hat.map { $0 > threshold }
+        let sorted = grid.v.sorted()
+        let cap = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.60))]
+        let capped = grid.v.map { min($0, cap) }
+        let background = boxBlur(capped, w: w, h: h, r: max(8, Int(0.1 * Double(max(w, h)))))
+        var mask = [Bool](repeating: false, count: w * h)
+        for i in 0..<(w * h) { mask[i] = grid.v[i] < background[i] * 0.80 }
+        return mask
     }
 
     /// Removes dark shapes that touch the edge of the crop (the display frame).
