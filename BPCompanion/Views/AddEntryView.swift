@@ -220,6 +220,11 @@ struct AddEntryView: View {
                         .onTapGesture { basicPicker = .date }
                 }
                 .padding(.vertical, 30)
+                .frame(maxWidth: .infinity)
+                // The photo sits in the card's top-left corner, so the layout does not grow.
+                .overlay(alignment: .topLeading) {
+                    scanThumbnail.padding(.leading, 12).padding(.top, 10)
+                }
             }
 
             scanArea
@@ -262,7 +267,7 @@ struct AddEntryView: View {
 
     // MARK: Read the monitor from a photo
 
-    /// The photo being read, small beside the button (it must not cover the wheels below).
+    /// The photo being read, in the corner of the numbers card (it must not cover the wheels below).
     /// Tap to see it large.
     @ViewBuilder private var scanThumbnail: some View {
         if let preview = scanPreview {
@@ -271,7 +276,7 @@ struct AddEntryView: View {
                     .resizable()
                     .scaledToFill()
                     // Small while it is being read, larger once the reading is done.
-                    .frame(width: scanBusy ? 52 : 96, height: scanBusy ? 40 : 72)
+                    .frame(width: scanBusy ? 48 : 66, height: scanBusy ? 60 : 88)
                     .animation(.easeInOut(duration: 0.25), value: scanBusy)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.8), lineWidth: 1))
@@ -286,7 +291,6 @@ struct AddEntryView: View {
     private var scanArea: some View {
         VStack(spacing: 6) {
             HStack(spacing: 12) {
-            scanThumbnail
             Menu {
                 Button { showScanCamera = true } label: { Label("Take Photo", systemImage: "camera") }
                     .disabled(!CameraPicker.isAvailable)
