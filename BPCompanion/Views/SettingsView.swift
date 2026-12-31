@@ -246,9 +246,14 @@ struct SettingsView: View {
                     }
                 }
 
-                if !MonitorScanStats.summary().isEmpty {
-                    Section("Monitor photo accuracy") {
-                        ForEach(MonitorScanStats.summary(), id: \.self) { Text($0).font(.footnote) }
+                Section("Monitor photo accuracy") {
+                    let lines = MonitorScanStats.summary()
+                    if lines.isEmpty {
+                        Text("No entry made from a monitor photo has been saved yet. After you read a photo and tap Save, the result is counted here.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(lines, id: \.self) { Text($0).font(.footnote) }
                         Button("Reset counts", role: .destructive) { MonitorScanStats.reset() }
                     }
                 }
