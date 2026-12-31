@@ -83,8 +83,10 @@ enum SevenSegmentReader {
     }
 
     /// Systolic on top, diastolic below, pulse last; all rows fully decoded and plausible.
-    static func reading(from rows: [Row]) -> BPMonitorReading? {
-        guard (2...3).contains(rows.count) else { return nil }
+    static func reading(from allRows: [Row]) -> BPMonitorReading? {
+        // A small clock or date line can follow the pulse: only the first three rows count.
+        let rows = Array(allRows.prefix(3))
+        guard rows.count >= 2 else { return nil }
         var numbers: [Int] = []
         for row in rows {
             guard (2...3).contains(row.count) else { return nil }
@@ -325,7 +327,15 @@ enum SevenSegmentReader {
             for (i, zone) in ordered.enumerated() where values[i] > threshold { lit.append(zone.0) }
             if let d = table[lit] { return d }
         }
-        return nil
+        // One bar missing or extra (a bar merged into the frame): accept when only one digit is that close.
+        let normal = ordered.enumerated().filter { values[$0.offset] > 0.35 }.map { String($0.element.0) }.joined()
+        var near = Set<Int>()
+        for flip in "abcdefg" {
+            var set = Set(normal)
+            if set.contains(flip) { set.remove(flip) } else { set.insert(flip) }
+            if let d = table[String(set.sorted())] { near.insert(d) }
+        }
+        return near.count == 1 ? near.first : nil
     }
 
     /// Lit bars (alphabetical) → digit.
