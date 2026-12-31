@@ -41,7 +41,7 @@ enum BPMonitorScanner {
             let segmentCrops = labels + displayCrops(of: cg, insets: [0.03, 0.06, 0.09, 0.12], longSide: nil)
             let debug = "labels \(labels.isEmpty ? "not found" : "found"); " + SevenSegmentReader.describe(segmentCrops)
             if let r = SevenSegmentReader.vote(segmentCrops) {
-                return BPScanOutcome(reading: r, seen: [r.systolic, r.diastolic] + (r.pulse.map { [$0] } ?? []))
+                return BPScanOutcome(reading: r, seen: [r.systolic, r.diastolic] + (r.pulse.map { [$0] } ?? []), debug: debug)
             }
             var seenAll: [Int] = []
             // 2. Text recognition on the display, cut out and enlarged, then on the whole photo.
