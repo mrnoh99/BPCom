@@ -22,6 +22,8 @@ struct BPScanOutcome {
     var reading: BPMonitorReading?
     /// Every number Vision saw (for the "could not read" message), in reading order.
     var seen: [Int] = []
+    /// What the digit reader saw (shown when nothing could be read).
+    var debug: String = ""
 }
 
 /// Reads the display on the device (Apple Vision text recognition): nothing leaves the phone.
@@ -35,7 +37,9 @@ enum BPMonitorScanner {
         return await Task.detached(priority: .userInitiated) { () -> BPScanOutcome in
             // 1. Read the bars of the seven-segment digits directly (text recognition often cannot).
             //    Crops: around the SYS / DIA / PULSE labels, and the display-shaped rectangles.
-            let segmentCrops = labelCrops(of: cg) + displayCrops(of: cg, insets: [0.03, 0.06, 0.09, 0.12], longSide: nil)
+            let labels = labelCrops(of: cg)
+            let segmentCrops = labels + displayCrops(of: cg, insets: [0.03, 0.06, 0.09, 0.12], longSide: nil)
+            let debug = "labels \(labels.isEmpty ? "not found" : "found"); " + SevenSegmentReader.describe(segmentCrops)
             if let r = SevenSegmentReader.vote(segmentCrops) {
                 return BPScanOutcome(reading: r, seen: [r.systolic, r.diastolic] + (r.pulse.map { [$0] } ?? []))
             }
@@ -51,7 +55,7 @@ enum BPMonitorScanner {
                     }
                 }
             }
-            return BPScanOutcome(reading: nil, seen: seenAll)
+            return BPScanOutcome(reading: nil, seen: seenAll, debug: debug)
         }.value
     }
 
