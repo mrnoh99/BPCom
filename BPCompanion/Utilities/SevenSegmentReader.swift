@@ -50,8 +50,8 @@ enum SevenSegmentReader {
         if let second = ranked.dropFirst().first, second.value == best.value,
            !isSevenVariant(second.key, of: best.key), !isSevenVariant(best.key, of: second.key) { return nil }
         // A 7 whose top bar is faint looks like a 1 (a narrow shape). A 7 is only read when its top
-        // bar is seen, a 1 only from the absence of it, so a seen 7 wins over the same number with a 1.
-        for (candidate, n) in ranked where n >= 2 && isSevenVariant(candidate, of: best.key) { return candidate }
+        // bar is seen, a 1 only from the absence of it, so a seen 7 wins over the same number with a 1, even from a single crop.
+        for (candidate, _) in ranked where isSevenVariant(candidate, of: best.key) { return candidate }
         return best.key
     }
 
