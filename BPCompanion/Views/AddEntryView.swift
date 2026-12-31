@@ -270,7 +270,9 @@ struct AddEntryView: View {
                 Image(uiImage: preview)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 52, height: 40)
+                    // Small while it is being read, larger once the reading is done.
+                    .frame(width: scanBusy ? 52 : 96, height: scanBusy ? 40 : 72)
+                    .animation(.easeInOut(duration: 0.25), value: scanBusy)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.8), lineWidth: 1))
                     .overlay { if scanBusy { ProgressView().tint(.white) } }
